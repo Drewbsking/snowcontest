@@ -111,7 +111,8 @@ test('2026-27 loads imported responses with aliases, guesses, and all six holida
       ['Jeremy', 52.3],
       ['Billy Bob', 27.6],
       ['snowman', 42.5],
-      ['Batman', 37.4]
+      ['Batman', 37.4],
+      ['Lamug', 31]
     ]);
     if (page === 'dashboard') {
       const keys = ['veterans', 'thanksgiving', 'christmas', 'newyear', 'mlk', 'presidents'];
@@ -124,7 +125,8 @@ test('2026-27 loads imported responses with aliases, guesses, and all six holida
         [false, false, false, true, true, true],
         [false, false, true, false, false, false],
         [false, false, true, true, true, false],
-        [false, false, false, true, false, true]
+        [false, false, false, true, false, true],
+        [false, false, false, true, true, true]
       ]);
     }
   }
