@@ -35,6 +35,28 @@ test('dashboard includes the entire last day and completes at July 1 midnight', 
   }
 });
 
+test('dashboard starts at the first measurable snow and keeps the rest of the season in view', () => {
+  const context = contextFor('dashboard');
+  const canvas = { getContext: () => ({}) };
+  const message = { style: {} };
+  context.document.getElementById = id => id === 'snowChart' ? canvas : message;
+  context.window = { ChartZoom: {} };
+  let chart;
+  context.Chart = function (_, config) { chart = config; this.destroy = () => {}; };
+  const labels = ['2026-07-01', '2026-11-22', '2026-11-23', '2026-11-24', '2027-06-30'];
+
+  context.drawChart(labels, [0, null, 0.1, 0, null], [0, 0, 0.1, 0.1, null]);
+  const { x } = chart.options.scales;
+  assert.equal(chart.data.labels[x.min], '2026-11-23');
+  assert.equal(chart.data.labels[x.max ?? labels.length - 1], '2027-06-30');
+  assert.equal(chart.options.plugins.zoom.limits.x.min, 0);
+  assert.equal(message.style.display, 'none');
+
+  context.drawChart(labels, [0, 0, 0, null, null], [0, 0, 0, null, null]);
+  assert.equal(chart.options.scales.x.min, 0);
+  assert.equal(message.style.display, 'flex');
+});
+
 async function loadWinners(now, failedYear, failure) {
   const context = contextFor('winners');
   context.nowIso = now;

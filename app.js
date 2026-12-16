@@ -2401,9 +2401,13 @@ function drawChart(labels, dailySnow, seasonalCum, predictionData = null, missin
     barBorderWidths.push(0);
   });
 
-  const hasSnow = dailySnow.some(value => typeof value === 'number' && value > 0);
+  // Start at the first measurable snowfall, keeping the full season available for zooming out.
+  const firstSnowIndex = dailySnow.findIndex(
+    value => typeof value === 'number' && value >= MEASURABLE_SNOW_THRESHOLD
+  );
+  const startIndex = Math.max(0, firstSnowIndex);
   if (noSnowEl) {
-    const shouldShow = !hasSnow && Array.isArray(labels) && labels.length > 0;
+    const shouldShow = firstSnowIndex === -1 && labels.length > 0;
     noSnowEl.style.display = shouldShow ? 'flex' : 'none';
   }
 
@@ -2448,6 +2452,7 @@ function drawChart(labels, dailySnow, seasonalCum, predictionData = null, missin
         pluginCtx.lineWidth = 1;
 
         missingIndices.forEach((idx) => {
+          if (idx < xScale.min || idx > xScale.max) return;
           const center = xScale.getPixelForValue(idx);
           if (!Number.isFinite(center)) return;
           const width = Number.isFinite(bandWidth) && bandWidth > 0 ? bandWidth : fallbackWidth;
@@ -2472,7 +2477,7 @@ function drawChart(labels, dailySnow, seasonalCum, predictionData = null, missin
       return 0;
     }
     const base = (dataset && dataset.label === 'Daily Snowfall (in)') ? 20 : 35;
-    return context.dataIndex * base;
+    return Math.max(0, context.dataIndex - startIndex) * base;
   };
 
   const pluginOptions = {
@@ -2503,7 +2508,7 @@ function drawChart(labels, dailySnow, seasonalCum, predictionData = null, missin
     pluginOptions.zoom = {
       limits: {
         x: {
-          min: 'original',
+          min: 0,
           max: 'original'
         },
         y: { min: 'original', max: 'original' }
@@ -2528,6 +2533,7 @@ function drawChart(labels, dailySnow, seasonalCum, predictionData = null, missin
   const missingLegendDataset = missingIndices.length ? {
     type: 'bar',
     label: 'Missing data (ACIS)',
+    grouped: false, // This legend entry shouldn't reserve space beside each snowfall bar.
     data: new Array(labels.length).fill(null),
     yAxisID: 'yDaily',
     backgroundColor: missingPattern || 'rgba(217,119,6,0.2)',
@@ -2677,7 +2683,7 @@ function drawChart(labels, dailySnow, seasonalCum, predictionData = null, missin
       plugins: pluginOptions,
       scales: {
         x: {
-          // Keep the full season visible, even when only one day has snow.
+          min: startIndex,
           ticks: {
             maxTicksLimit: 10,
             maxRotation: 90,
