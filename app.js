@@ -5,6 +5,7 @@ let holidayGuessChart = null;
 let guessCsvObjectUrl = null;
 
 const MEASURABLE_SNOW_THRESHOLD = 0.1;
+const CHART_OUTLOOK_DAYS = 30;
 const HOLIDAY_POT_PER_HOLIDAY = 10; // dollars/points split evenly among correct "snow" guesses per holiday
 
 function setLoading(isLoading) {
@@ -2401,11 +2402,16 @@ function drawChart(labels, dailySnow, seasonalCum, predictionData = null, missin
     barBorderWidths.push(0);
   });
 
-  // Start at the first measurable snowfall, keeping the full season available for zooming out.
+  // The API supplies one row per calendar day, including nulls through June 30.
   const firstSnowIndex = dailySnow.findIndex(
     value => typeof value === 'number' && value >= MEASURABLE_SNOW_THRESHOLD
   );
+  const lastReportedIndex = dailySnow.findLastIndex(Number.isFinite);
+  const seasonEndIndex = Math.max(0, labels.length - 1);
   const startIndex = Math.max(0, firstSnowIndex);
+  const endIndex = firstSnowIndex === -1
+    ? seasonEndIndex
+    : Math.min(lastReportedIndex + CHART_OUTLOOK_DAYS, seasonEndIndex);
   if (noSnowEl) {
     const shouldShow = firstSnowIndex === -1 && labels.length > 0;
     noSnowEl.style.display = shouldShow ? 'flex' : 'none';
@@ -2509,7 +2515,7 @@ function drawChart(labels, dailySnow, seasonalCum, predictionData = null, missin
       limits: {
         x: {
           min: 0,
-          max: 'original'
+          max: seasonEndIndex
         },
         y: { min: 'original', max: 'original' }
       },
@@ -2684,6 +2690,7 @@ function drawChart(labels, dailySnow, seasonalCum, predictionData = null, missin
       scales: {
         x: {
           min: startIndex,
+          max: endIndex,
           ticks: {
             maxTicksLimit: 10,
             maxRotation: 90,

@@ -35,7 +35,7 @@ test('dashboard includes the entire last day and completes at July 1 midnight', 
   }
 });
 
-test('dashboard starts at the first measurable snow and keeps the rest of the season in view', () => {
+test('dashboard shows 30 days beyond the latest report and allows zooming out to the full season', () => {
   const context = contextFor('dashboard');
   const canvas = { getContext: () => ({}) };
   const message = { style: {} };
@@ -43,17 +43,35 @@ test('dashboard starts at the first measurable snow and keeps the rest of the se
   context.window = { ChartZoom: {} };
   let chart;
   context.Chart = function (_, config) { chart = config; this.destroy = () => {}; };
-  const labels = ['2026-07-01', '2026-11-22', '2026-11-23', '2026-11-24', '2027-06-30'];
+  const labels = Array.from({ length: 365 }, (_, i) =>
+    new Date(Date.UTC(2026, 6, 1 + i)).toISOString().slice(0, 10)
+  );
+  function drawThrough(lastReport) {
+    const daily = labels.map(date => {
+      if (date > lastReport) return null;
+      return date === '2026-11-23' ? 0.1 : 0;
+    });
+    let total = 0;
+    const cumulative = daily.map(snow => snow === null ? null : (total += snow));
+    context.drawChart(labels, daily, cumulative);
+  }
 
-  context.drawChart(labels, [0, null, 0.1, 0, null], [0, 0, 0.1, 0.1, null]);
+  drawThrough('2026-12-15');
   const { x } = chart.options.scales;
   assert.equal(chart.data.labels[x.min], '2026-11-23');
-  assert.equal(chart.data.labels[x.max ?? labels.length - 1], '2027-06-30');
-  assert.equal(chart.options.plugins.zoom.limits.x.min, 0);
+  assert.equal(chart.data.labels[x.max], '2027-01-14');
+  const limits = chart.options.plugins.zoom.limits.x;
+  assert.equal(chart.data.labels[limits.min], '2026-07-01');
+  assert.equal(chart.data.labels[limits.max], '2027-06-30');
   assert.equal(message.style.display, 'none');
 
-  context.drawChart(labels, [0, 0, 0, null, null], [0, 0, 0, null, null]);
+  // A late report must not extend the outlook beyond the snow year.
+  drawThrough('2027-06-20');
+  assert.equal(chart.data.labels[chart.options.scales.x.max], '2027-06-30');
+
+  drawThrough('2026-11-22');
   assert.equal(chart.options.scales.x.min, 0);
+  assert.equal(chart.options.scales.x.max, labels.length - 1);
   assert.equal(message.style.display, 'flex');
 });
 
