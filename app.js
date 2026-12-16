@@ -1524,6 +1524,23 @@ async function updateContestResults(startYearInput, seasonDataOverride) {
   }
 }
 
+function updateSnowDayCounts(dailySnow) {
+  const thresholds = [
+    [2, 'two-plus-days-value'],
+    [3, 'three-plus-days-value'],
+    [6, 'six-plus-days-value']
+  ];
+  for (const [inches, id] of thresholds) {
+    const el = document.getElementById(id);
+    if (!dailySnow) {
+      resetAnimatedNumber(el);
+      continue;
+    }
+    const count = dailySnow.filter(snow => Number.isFinite(snow) && snow >= inches).length;
+    animateNumberText(el, count);
+  }
+}
+
 // Build dropdown with recent snow seasons
 // Season runs Jul 1 (YYYY) -> Jun 30 (YYYY+1)
 function populateSeasonDropdown() {
@@ -1559,15 +1576,7 @@ function populateSeasonDropdown() {
   if (streakTotalValueEl) resetAnimatedNumber(streakTotalValueEl);
   if (streakTotalNoteEl) streakTotalNoteEl.textContent = 'Total during longest streak';
 
-  const twoPlusValueEl = document.getElementById('two-plus-days-value');
-  const twoPlusNoteEl = document.getElementById('two-plus-days-note');
-  if (twoPlusValueEl) resetAnimatedNumber(twoPlusValueEl);
-  if (twoPlusNoteEl) twoPlusNoteEl.textContent = 'Days with ≥2.0"';
-
-  const sixPlusValueEl = document.getElementById('six-plus-days-value');
-  const sixPlusNoteEl = document.getElementById('six-plus-days-note');
-  if (sixPlusValueEl) resetAnimatedNumber(sixPlusValueEl);
-  if (sixPlusNoteEl) sixPlusNoteEl.textContent = 'Days with ≥6.0"';
+  updateSnowDayCounts(null);
 
   const januaryTotalValueEl = document.getElementById('january-total-value');
   const januaryTotalNoteEl = document.getElementById('january-total-note');
@@ -1636,6 +1645,7 @@ async function loadSeason(startYear) {
       resetAnimatedNumber(document.getElementById('seasonal-total-value'));
       resetAnimatedNumber(document.getElementById('january-total-value'));
       resetAnimatedNumber(document.getElementById('largest-storm-value'));
+      updateSnowDayCounts(null);
       const januaryNoteEl = document.getElementById('january-total-note');
       if (januaryNoteEl) januaryNoteEl.textContent = 'Unable to load';
       document.getElementById('largest-storm-note').textContent = 'Unable to load';
@@ -1694,10 +1704,6 @@ async function loadSeason(startYear) {
     const todayISO = formatISODate(now);
     const lastReportedDate = formatISODate(determineLastDataDate(json.daily));
     const measurableThreshold = MEASURABLE_SNOW_THRESHOLD;
-    const heavyThreshold = 2.0;
-    const sixPlusThreshold = 6.0;
-    let heavyDayCount = 0;
-    let sixPlusDayCount = 0;
     let streakLength = 0;
     let streakStart = null;
     let streakEnd = null;
@@ -1788,12 +1794,6 @@ async function loadSeason(startYear) {
           streakLength += 1;
           streakSnowTotal += snowValue;
           streakEnd = day;
-        }
-        if (snowValue >= heavyThreshold) {
-          heavyDayCount += 1;
-        }
-        if (snowValue >= sixPlusThreshold) {
-          sixPlusDayCount += 1;
         }
         if (day && snowValue < measurableThreshold && streakLength > 0) {
           finalizeStreak();
@@ -1935,27 +1935,7 @@ async function loadSeason(startYear) {
       }
     }
 
-    // 2+ inch day count (seasonal window)
-    const twoPlusValueEl2 = document.getElementById('two-plus-days-value');
-    const twoPlusNoteEl2 = document.getElementById('two-plus-days-note');
-    if (twoPlusValueEl2 && twoPlusNoteEl2) {
-      animateNumberText(twoPlusValueEl2, heavyDayCount, {
-        format: (val) => Math.round(val).toString(),
-        fallback: '--'
-      });
-      // keep the static note text
-    }
-
-    // 6+ inch day count (seasonal window)
-    const sixPlusValueEl2 = document.getElementById('six-plus-days-value');
-    const sixPlusNoteEl2 = document.getElementById('six-plus-days-note');
-    if (sixPlusValueEl2 && sixPlusNoteEl2) {
-      animateNumberText(sixPlusValueEl2, sixPlusDayCount, {
-        format: (val) => Math.round(val).toString(),
-        fallback: '--'
-      });
-      // keep the static note text
-    }
+    updateSnowDayCounts(dailySnow);
 
     const droughtValueEl = document.getElementById('snow-drought-value');
     const droughtNoteEl = document.getElementById('snow-drought-note');
@@ -2085,6 +2065,7 @@ async function loadSeason(startYear) {
     resetAnimatedNumber(document.getElementById('seasonal-total-value'));
     resetAnimatedNumber(document.getElementById('january-total-value'));
     resetAnimatedNumber(document.getElementById('largest-storm-value'));
+    updateSnowDayCounts(null);
     const januaryNoteEl = document.getElementById('january-total-note');
     if (januaryNoteEl) januaryNoteEl.textContent = 'Unable to load';
     document.getElementById('largest-storm-note').textContent = 'Unable to load';

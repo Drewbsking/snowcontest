@@ -35,6 +35,23 @@ test('dashboard includes the entire last day and completes at July 1 midnight', 
   }
 });
 
+test('daily snowfall cards count each qualifying day at every threshold it reaches', () => {
+  const context = contextFor('dashboard');
+  const ids = ['two-plus-days-value', 'three-plus-days-value', 'six-plus-days-value'];
+  const cards = Object.fromEntries(ids.map(id => [id, {}]));
+  context.document.getElementById = id => cards[id];
+  let time = 0;
+  context.requestAnimationFrame = step => step(time += 1000);
+  const counts = () => ids.map(id => cards[id].textContent);
+
+  context.updateSnowDayCounts([null, 0, 1.9, 2, 2.9, 3, 5.9, 6, 8]);
+  assert.deepEqual(counts(), ['6', '4', '2']);
+  context.updateSnowDayCounts([2.9, 0, null]);
+  assert.deepEqual(counts(), ['1', '0', '0']);
+  context.updateSnowDayCounts(null);
+  assert.deepEqual(counts(), ['--', '--', '--']);
+});
+
 test('dashboard shows 30 days beyond the latest report and allows zooming out to the full season', () => {
   const context = contextFor('dashboard');
   const canvas = { getContext: () => ({}) };
