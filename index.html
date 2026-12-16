@@ -57,6 +57,38 @@
 
 </div>
 <div class="wrap">
+  <!-- RIGHT: Chart -->
+  <section class="card" id="chart-card">
+    <div class="chart-card-header">
+      <span>Daily Snow vs Cumulative Total</span>
+      <span class="chart-sub">
+        Bars show daily snowfall in inches. The line shows the total since July&nbsp;1.
+        Zoom out to see the full season (Jul&nbsp;1 → Jun&nbsp;30).
+      </span>
+      <div class="data-toolbar">
+        <a id="json-link" class="data-link" href="#" target="_blank" rel="noopener">View Raw JSON</a>
+        <span class="data-sep">·</span>
+        <a id="csv-link" class="data-link" href="#" download>Download CSV</a>
+        <span class="data-sep">·</span>
+        <span id="data-source" class="data-source">Source: NOAA ACIS – White Lake 4E</span>
+        <span class="data-sep" id="last-updated-sep" style="display: none;">·</span>
+        <span id="last-updated" class="data-source" style="display: none;"></span>
+      </div>
+    </div>
+
+    <div class="chart-box">
+      <!-- loading overlay sits on top of the canvas -->
+      <div class="loading-overlay" id="loading-overlay">
+        <div class="spinner"></div>
+        <div>Loading snowfall data…</div>
+      </div>
+      <div class="no-snow-message" id="no-snow-message">
+        No snowfall has been recorded yet this season.
+      </div>
+      <canvas id="snowChart" aria-label="Daily snowfall bar chart and cumulative snowfall line chart" role="img"></canvas>
+    </div>
+  </section>
+
   <!-- LEFT: Totals / Selector -->
   <section class="card" id="total-card">
     <div class="totals-grid">
@@ -178,38 +210,6 @@
     <div class="result-line">
       <div class="result-subhead">Holiday Snow Calls</div>
       <div id="holiday-result-body" class="result-detail">Loading holiday results…</div>
-    </div>
-  </section>
-
-  <!-- RIGHT: Chart -->
-  <section class="card" id="chart-card">
-    <div class="chart-card-header">
-      <span>Daily Snow vs Cumulative Total</span>
-      <span class="chart-sub">
-        Bars show daily snowfall in inches. The line shows the total since July&nbsp;1.
-        Zoom out to see the full season (Jul&nbsp;1 → Jun&nbsp;30).
-      </span>
-      <div class="data-toolbar">
-        <a id="json-link" class="data-link" href="#" target="_blank" rel="noopener">View Raw JSON</a>
-        <span class="data-sep">·</span>
-        <a id="csv-link" class="data-link" href="#" download>Download CSV</a>
-        <span class="data-sep">·</span>
-        <span id="data-source" class="data-source">Source: NOAA ACIS – White Lake 4E</span>
-        <span class="data-sep" id="last-updated-sep" style="display: none;">·</span>
-        <span id="last-updated" class="data-source" style="display: none;"></span>
-      </div>
-    </div>
-
-    <div class="chart-box">
-      <!-- loading overlay sits on top of the canvas -->
-      <div class="loading-overlay" id="loading-overlay">
-        <div class="spinner"></div>
-        <div>Loading snowfall data…</div>
-      </div>
-      <div class="no-snow-message" id="no-snow-message">
-        No snowfall has been recorded yet this season.
-      </div>
-      <canvas id="snowChart" aria-label="Daily snowfall bar chart and cumulative snowfall line chart" role="img"></canvas>
     </div>
   </section>
 
