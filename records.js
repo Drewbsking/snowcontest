@@ -188,6 +188,8 @@ function computeSeasonStats(json, startYear) {
   let januarySnowDays = 0;
   let januaryMissingDays = 0;
   const januaryYear = startYear + 1;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
 
   const finalizeStreak = () => {
     if (streakLength <= 0) return;
@@ -229,7 +231,7 @@ function computeSeasonStats(json, startYear) {
         if (snow >= MEASURABLE_THRESHOLD) {
           januarySnowDays += 1;
         }
-      } else {
+      } else if (day < today) {
         januaryMissingDays += 1;
       }
     }

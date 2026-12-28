@@ -811,29 +811,19 @@ function renderHolidayBadges(startYear, daily) {
   const container = document.getElementById('holiday-badges');
   if (!container) return;
   container.innerHTML = '';
-  const measurableThreshold = MEASURABLE_SNOW_THRESHOLD;
-  const holidays = getHolidayListForSeason(parseInt(startYear, 10));
 
-  holidays.forEach(h => {
-    let amount = null; // null = missing/not found; number = inches
-    if (h.iso) {
-      const row = Array.isArray(daily) ? daily.find(r => r && r.date === h.iso) : null;
-      if (row) {
-        amount = (typeof row.snow === 'number' && !Number.isNaN(row.snow)) ? row.snow : null;
-      }
-    }
-
+  computeHolidayOutcomes(startYear, daily).forEach(h => {
     const badge = document.createElement('span');
     badge.className = 'holiday-badge';
 
-    if (amount == null) {
-      badge.classList.add('is-missing');
-      badge.title = `${h.label} – data unavailable`;
+    if (h.amount == null) {
+      if (h.status === 'missing') badge.classList.add('is-missing');
+      badge.title = `${h.label} – ${h.status === 'missing' ? 'data unavailable' : 'pending'}`;
       badge.innerHTML = `${escapeHtml(h.label)} <span class="amt">—</span>`;
     } else {
-      const yes = amount >= measurableThreshold;
+      const yes = h.outcome;
       badge.classList.add(yes ? 'is-yes' : 'is-no');
-      const amt = `${formatInches(amount)}\"`;
+      const amt = `${formatInches(h.amount)}\"`;
       badge.title = `${h.label} – ${yes ? 'Measurable snow' : 'No measurable snow'} (${amt})`;
       badge.innerHTML = `${escapeHtml(h.label)} <span class="amt">${amt}</span>`;
     }
@@ -844,7 +834,7 @@ function renderHolidayBadges(startYear, daily) {
 
 function computeHolidayOutcomes(startYear, daily) {
   const holidays = getHolidayListForSeason(parseInt(startYear, 10));
-  const today = new Date();
+  const todayISO = formatISODate(new Date());
 
   return holidays.map(h => {
     const dateObj = parseISODate(h.iso);
@@ -853,7 +843,8 @@ function computeHolidayOutcomes(startYear, daily) {
     const amount = hasSnowValue ? row.snow : null;
     const status = (() => {
       if (hasSnowValue) return 'resolved';
-      if (dateObj && today < dateObj) return 'upcoming';
+      if (h.iso > todayISO) return 'upcoming';
+      if (h.iso === todayISO) return 'pending';
       return 'missing';
     })();
     const outcome = hasSnowValue ? (amount >= MEASURABLE_SNOW_THRESHOLD) : null;
@@ -902,7 +893,7 @@ function renderHolidayResults(startYear, daily, guesses, revealOpen) {
     const statusLabel = (() => {
       if (outcome.outcome === true) return `Snow (${amountLabel})`;
       if (outcome.outcome === false) return `No measurable snow (${amountLabel})`;
-      if (outcome.status === 'upcoming') return `Pending${dateLabel ? ` (${dateLabel})` : ''}`;
+      if (outcome.status === 'upcoming' || outcome.status === 'pending') return `Pending${dateLabel ? ` (${dateLabel})` : ''}`;
       return 'Snow data unavailable';
     })();
 
@@ -912,6 +903,7 @@ function renderHolidayResults(startYear, daily, guesses, revealOpen) {
 
     const winnerLabel = (() => {
       if (outcome.status === 'upcoming') return 'Awaiting holiday';
+      if (outcome.status === 'pending') return 'Awaiting snowfall report';
       if (outcome.outcome == null) return 'Unable to grade guesses';
       if (!correctEntries.length) return 'No correct calls';
       const names = formatGuessNameList(correctEntries, { limit: Infinity });
@@ -1750,27 +1742,16 @@ async function loadSeason(startYear) {
 
     json.daily.forEach(row => {
       const day = parseISODate(row.date);
-      const snowValue = row.snow === null ? null : row.snow;
+      const snowValue = row.snow ?? null;
       const isJanuary = day && day.getMonth() === 0;
 
       if (isJanuary && januaryYear == null && day) {
         januaryYear = day.getFullYear();
       }
 
-      if (isJanuary) {
-        if (typeof snowValue === 'number' && !Number.isNaN(snowValue)) {
-          januaryTotal += snowValue;
-          januaryDataDays += 1;
-          if (snowValue >= measurableThreshold) {
-            januarySnowDays += 1;
-          }
-        } else if (snowValue == null) {
-          januaryMissingDays += 1;
-        }
-      }
-
-      if (snowValue === null && row.date <= todayISO) {
+      if (snowValue === null && row.date < todayISO) {
         missingDates.add(row.date);
+        if (isJanuary) januaryMissingDays += 1;
       }
 
       labels.push(row.date);
@@ -1779,6 +1760,11 @@ async function loadSeason(startYear) {
       seasonalCum.push(lastReportedDate && row.date <= lastReportedDate ? (row.seasonal_cum ?? null) : null);
 
       if (typeof snowValue === 'number' && !Number.isNaN(snowValue)) {
+        if (isJanuary) {
+          januaryTotal += snowValue;
+          januaryDataDays += 1;
+          if (snowValue >= measurableThreshold) januarySnowDays += 1;
+        }
         if (largestDailyValue === null || snowValue > largestDailyValue) {
           largestDailyValue = snowValue;
           largestDailyDate = row.date;
@@ -2474,6 +2460,8 @@ function drawChart(labels, dailySnow, seasonalCum, predictionData = null, missin
       }
     },
     tooltip: {
+      // Skip the legend's null placeholders and unreported amounts, but keep recorded zeros.
+      filter: item => item.raw != null,
       callbacks: {
         title: (items) => {
           if (items.length > 0) {

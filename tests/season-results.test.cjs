@@ -92,13 +92,58 @@ test('dashboard shows 30 days beyond the latest report and allows zooming out to
   assert.equal(message.style.display, 'flex');
 });
 
-async function loadWinners(now, failedYear, failure) {
-  const context = contextFor('winners');
+function setClock(context, now) {
   context.nowIso = now;
   vm.runInContext(`Date = class extends Date {
     constructor(...args) { super(...(args.length ? args : [nowIso])); }
     static now() { return new Date().getTime(); }
   }`, context);
+}
+
+test('only unreported days before today are marked missing on the dashboard', async () => {
+  const context = contextFor('dashboard');
+  setClock(context, '2027-01-03T23:59:59.999');
+  const daily = [
+    { date: '2027-01-01', snow: null },
+    { date: '2027-01-02', snow: 0 },
+    { date: '2027-01-03', snow: null },
+    { date: '2027-01-04', snow: null }
+  ];
+  const elements = {
+    'loading-overlay': { style: {} }, 'largest-storm-note': {},
+    'january-total-value': {}, 'january-total-note': {},
+    snowChart: { getContext: () => ({}) }
+  };
+  context.document.getElementById = id => elements[id];
+  context.AbortController = AbortController;
+  context.fetch = async () => ({ json: async () => ({ daily }) });
+  context.syncDataLinks = () => {};
+  context.updateContestResults = () => {};
+  context.getMissingPattern = () => null;
+  let chart;
+  context.Chart = function (_, config) { chart = config; this.destroy = () => {}; };
+  const warning = dataIndex => chart.options.plugins.tooltip.callbacks.beforeBody([{ dataIndex }]);
+
+  await context.loadSeason(2026);
+  assert.match(warning(0)[0], /missing data/);
+  assert.equal(warning(1), undefined);
+  assert.equal(warning(2), undefined);
+  assert.equal(warning(3), undefined);
+  assert.match(elements['january-total-note'].textContent, /1 missing day$/);
+  const { filter } = chart.options.plugins.tooltip;
+  assert.equal(filter({ raw: null }), false);
+  assert.equal(filter({ raw: 0 }), true);
+
+  context.nowIso = '2027-01-04T00:00:00';
+  await context.loadSeason(2026);
+  assert.match(warning(2)[0], /missing data/);
+  assert.equal(warning(3), undefined);
+  assert.match(elements['january-total-note'].textContent, /2 missing days$/);
+});
+
+async function loadWinners(now, failedYear, failure) {
+  const context = contextFor('winners');
+  setClock(context, now);
   const loading = { style: {} };
   const container = {};
   context.document.getElementById = id => id === 'loading-text' ? loading : container;
