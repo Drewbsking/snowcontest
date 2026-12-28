@@ -1228,7 +1228,7 @@ async function fetchSeasonTotals(startYear) {
     fetchOptions.cache = 'no-cache';
   }
 
-  const res = await fetch('snowdata.php?v=2&startYear=' + encodeURIComponent(startYear), fetchOptions);
+  const res = await fetch('snowdata.php?v=3&startYear=' + encodeURIComponent(startYear), fetchOptions);
   if (!res.ok) {
     throw new Error(`Failed to load snowfall data for ${startYear}`);
   }
@@ -1617,7 +1617,7 @@ async function loadSeason(startYear) {
     }
 
     const res = await fetch(
-      'snowdata.php?v=2&startYear=' + encodeURIComponent(startYear),
+      'snowdata.php?v=3&startYear=' + encodeURIComponent(startYear),
       fetchOptions
     );
     const json = await res.json();
@@ -1636,6 +1636,7 @@ async function loadSeason(startYear) {
       console.error(json.error);
 
       updatePredictionDisplay(null);
+      updateTemperatureDisplay(null);
       drawChart([], [], []);
       if (Number.isFinite(parsedStartYear)) {
         seasonDataCache.delete(parsedStartYear);
@@ -1964,11 +1965,17 @@ async function loadSeason(startYear) {
       }
     }
 
-    // Start all three projections at the last actual report.
+    // Snow and temperature can have different reporting dates. Share one
+    // set of historical requests, but evaluate each element independently.
+    const temperature = SnowTemperature.season(json.daily, parsedStartYear, measurableThreshold, now);
+    const active = getStage(now, parseISODate(seasonStart), parseISODate(seasonEnd)) === 'active';
+    const histories = active && (lastDataDate || temperature.latest)
+      ? await loadHistoricalSeasons(parsedStartYear) : [];
+    if (signal.aborted) return;
     let prediction = null;
-    if (lastDataDate && getStage(now, parseISODate(seasonStart), parseISODate(seasonEnd)) === 'active') {
+    if (lastDataDate && active) {
       try {
-        prediction = await calculateSnowfallPrediction(json, lastDataDate);
+        prediction = await calculateSnowfallPrediction(json, lastDataDate, histories);
       } catch (err) {
         console.error('Failed to calculate prediction:', err);
       }
@@ -1977,8 +1984,11 @@ async function loadSeason(startYear) {
 
     // Update prediction display
     updatePredictionDisplay(prediction);
-
-    drawChart(labels, dailySnow, seasonalCum, prediction, missingDates);
+    const week = isCurrentSeason && temperature.latest
+      ? SnowTemperature.week(json.daily, temperature.latest, histories) : null;
+    updateTemperatureDisplay(temperature, week);
+    const dailyTemps = json.daily.map(row => row.date <= todayISO ? row.avg_temp_f ?? null : null);
+    drawChart(labels, dailySnow, seasonalCum, prediction, missingDates, dailyTemps);
     if (Number.isFinite(parsedStartYear)) {
       setCachedSeasonData(parsedStartYear, json);
       updateContestResults(parsedStartYear, json);
@@ -2003,6 +2013,7 @@ async function loadSeason(startYear) {
     updateSnowDayCounts(null);
     document.getElementById('largest-storm-note').textContent = 'Unable to load';
     updatePredictionDisplay(null);
+    updateTemperatureDisplay(null);
     drawChart([], [], []);
     if (Number.isFinite(parsedStartYear)) {
       seasonDataCache.delete(parsedStartYear);
@@ -2079,6 +2090,52 @@ function updatePredictionDisplay(prediction) {
   predictionNote.textContent = `${lowStr}″–${highStr}″ (25th–75th percentile) · ${prediction.seasonCount} ${seasons}`;
 }
 
+function updateTemperatureDisplay(stats, week = null) {
+  const averageBox = document.getElementById('temperature-average');
+  const streakBox = document.getElementById('temperature-streak');
+  if (!averageBox || !streakBox) return;
+  averageBox.hidden = streakBox.hidden = !stats?.latest;
+  if (!stats?.latest) return;
+
+  const range = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
+  const dateRange = (start, end) => range.formatRange(parseISODate(start), parseISODate(end));
+  const comparison = document.getElementById('temperature-comparison');
+  const averageNote = document.getElementById('temperature-average-note');
+  const value = week ? week.average : stats.winterAverage;
+  document.getElementById('temperature-average-title').textContent = week
+    ? '7-Day Average Temperature' : 'Winter Average Temperature';
+  document.getElementById('temperature-average-value').textContent =
+    Number.isFinite(value) ? `${value.toFixed(1)}°F` : '—';
+  comparison.hidden = true;
+  if (week) {
+    const period = dateRange(week.start, week.end);
+    if (!Number.isFinite(value)) {
+      averageNote.textContent = `${period} · Awaiting all 7 readings`;
+    } else if (!week.count) {
+      averageNote.textContent = `${period} · No complete weeks to compare`;
+    } else {
+      const delta = Number((value - week.historical).toFixed(1));
+      const difference = delta === 0 ? 'Matches average'
+        : `${Math.abs(delta).toFixed(1)}°F ${delta > 0 ? 'warmer' : 'colder'} than average`;
+      comparison.textContent = `${difference} (${week.historical.toFixed(1)}°F)`;
+      comparison.className = 'total-note' + (delta === 0 ? '' : delta > 0 ? ' warm' : ' cold');
+      comparison.hidden = false;
+      averageNote.textContent = `${period} · ${week.count} prior season${week.count === 1 ? '' : 's'}`;
+    }
+  } else {
+    averageNote.textContent = Number.isFinite(value)
+      ? 'Daily averages from December through February' : 'Incomplete December–February readings';
+  }
+
+  document.getElementById('temperature-streak-title').textContent = week
+    ? 'Freezing Streak' : 'Longest Freezing Streak';
+  const count = week ? stats.streak : stats.longest?.length ?? 0;
+  document.getElementById('temperature-streak-value').textContent = `${count} day${count === 1 ? '' : 's'}`;
+  const period = week ? `Through ${range.format(parseISODate(stats.latest))}`
+    : stats.longest ? dateRange(stats.longest.start, stats.longest.end) : 'Full season';
+  document.getElementById('temperature-streak-note').textContent = `Daily average ≤ 32°F · ${period}`;
+}
+
 // Match calendar dates across July–June seasons. ISO string bounds let Feb 29
 // fall between Feb 28 and March 1 even when one of the seasons has no leap day.
 function historicalSnowfallByDate(daily, year, dates) {
@@ -2106,7 +2163,25 @@ function historicalSnowfallByDate(daily, year, dates) {
   });
 }
 
-async function calculateSnowfallPrediction(currentSeasonData, currentDate) {
+async function loadHistoricalSeasons(seasonYear) {
+  const years = [];
+  for (let year = 2012; year < seasonYear; year++) years.push(year);
+  const histories = await Promise.all(years.map(async year => {
+    try {
+      const cached = getCachedSeasonData(year);
+      const season = cached || await fetchSeasonTotals(year);
+      if (season?.error || !Array.isArray(season?.daily) || !season.daily.length) return null;
+      if (!cached) setCachedSeasonData(year, season);
+      return { year, daily: season.daily };
+    } catch (err) {
+      console.warn(`Skipping weather history for ${year}:`, err);
+      return null;
+    }
+  }));
+  return histories.filter(Boolean);
+}
+
+async function calculateSnowfallPrediction(currentSeasonData, currentDate, histories = null) {
   const startISO = formatISODate(currentDate);
   const end = parseISODate(currentSeasonData?.season_end || currentSeasonData?.seasonal_end || currentSeasonData?.end_date);
   if (!startISO || !end || !Array.isArray(currentSeasonData.daily)) return null;
@@ -2122,24 +2197,8 @@ async function calculateSnowfallPrediction(currentSeasonData, currentDate) {
   if (dates.length < 2) return null;
 
   const seasonYear = currentDate.getFullYear() - (currentDate.getMonth() < 6 ? 1 : 0);
-  const years = [];
-  for (let year = 2012; year < seasonYear; year++) years.push(year);
-
-  const histories = await Promise.all(years.map(async year => {
-    try {
-      const cached = getCachedSeasonData(year);
-      const season = cached || await fetchSeasonTotals(year);
-      if (season?.error || !Array.isArray(season?.daily)) return null;
-      const totals = historicalSnowfallByDate(season.daily, year, dates);
-      if (totals && !cached) setCachedSeasonData(year, season);
-      return totals;
-    } catch (err) {
-      console.warn(`Skipping snowfall history for ${year}:`, err);
-      return null;
-    }
-  }));
-
-  const seasons = histories.filter(Boolean);
+  const prior = histories ?? await loadHistoricalSeasons(seasonYear);
+  const seasons = prior.map(({ daily, year }) => historicalSnowfallByDate(daily, year, dates)).filter(Boolean);
   if (!seasons.length) return null;
 
   // Rank each season's cumulative addition separately on each date. A season
@@ -2170,8 +2229,174 @@ async function calculateSnowfallPrediction(currentSeasonData, currentDate) {
   };
 }
 
+function horizontalZoom(lastIndex, onChange) {
+  return {
+    limits: { x: { min: 0, max: lastIndex } },
+    pan: { enabled: true, mode: 'x', modifierKey: 'shift', onPan: onChange },
+    zoom: {
+      wheel: { enabled: true }, pinch: { enabled: true }, mode: 'x', onZoom: onChange
+    }
+  };
+}
+
+// The snowfall chart owns the visible dates and plot margins. The lower
+// chart can also initiate a zoom or pan, using the same category indices.
+function temperaturePanel(labels, snow, temps, zoomPlugin) {
+  const toggle = document.getElementById('temperature-toggle');
+  const panel = document.getElementById('temperature-panel');
+  const canvas = document.getElementById('temperature-chart');
+  const reading = document.getElementById('temperature-reading');
+  if (!toggle || !panel || !canvas || !reading) return null;
+  toggle.disabled = !temps.some(Number.isFinite);
+  if (toggle.disabled) panel.hidden = true;
+  let lower = null;
+  let latestVisible = null;
+  let selected = null;
+
+  function showReading(index) {
+    if (index == null) {
+      reading.textContent = 'No temperature reports in view';
+      return;
+    }
+    const temp = temps[index];
+    const amount = snow[index];
+    reading.textContent = [
+      formatDateLabel(labels[index]),
+      Number.isFinite(temp) ? `${temp.toFixed(1)}°F` : 'Temp —',
+      Number.isFinite(amount) ? `${amount.toFixed(1)}″ snow` : 'Snow —'
+    ].join(' · ');
+  }
+
+  function trackDate(chart, args) {
+    if (!lower || panel.hidden) return;
+    const { event, inChartArea } = args;
+    const index = inChartArea && event.type !== 'mouseout'
+      ? chart.scales.x.getValueForPixel(event.x) : null;
+    // Chart.js can snap to a neighbouring reading when a day has no report.
+    const active = Number.isFinite(temps[index]) ? index : null;
+    if ((lower.getActiveElements()[0]?.index ?? null) !== active) {
+      lower.setActiveElements(active == null ? [] : [{ datasetIndex: 0, index: active }]);
+      if (chart === lower) args.changed = true;
+      else lower.draw();
+    }
+    if (index === selected) return;
+    selected = index;
+    showReading(index ?? latestVisible);
+  }
+
+  function createChart(main) {
+    const { min, max, options } = main.scales.x;
+    const syncSnow = ({ chart }) => {
+      const { min, max } = chart.scales.x;
+      main.zoomScale('x', { min, max }, 'none');
+    };
+    return new Chart(canvas, {
+      type: 'line',
+      data: {
+        labels,
+        datasets: [{
+          label: 'Daily average (°F)', data: temps, borderWidth: 2, spanGaps: false,
+          pointRadius: 1.5, pointHoverRadius: 4,
+          pointBackgroundColor: ctx => ctx.raw <= 32 ? '#60a5fa' : '#fb923c',
+          pointBorderWidth: 0
+        }]
+      },
+      plugins: [{
+        id: 'freezingLine',
+        afterLayout(chart) {
+          // Change colour at the crossing itself, even between observations.
+          const y = chart.scales.y.getPixelForValue(32);
+          const gradient = chart.ctx.createLinearGradient(0, y - 0.5, 0, y);
+          gradient.addColorStop(0, '#fb923c');
+          gradient.addColorStop(1, '#60a5fa');
+          chart.data.datasets[0].borderColor = gradient;
+        },
+        afterEvent: trackDate
+      }],
+      options: {
+        animation: false, maintainAspectRatio: false,
+        layout: { autoPadding: false, padding: { top: 10, right: main.width - main.chartArea.right } },
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          tooltip: { enabled: false }, legend: { display: false },
+          zoom: zoomPlugin ? horizontalZoom(labels.length - 1, syncSnow) : false
+        },
+        scales: {
+          x: {
+            type: 'category', offset: options.offset, min, max,
+            afterBuildTicks(axis) {
+              axis.ticks = main.scales.x.ticks.map(({ value }) => ({ value }));
+            },
+            ticks: {
+              color: '#94a3b8', maxRotation: 0,
+              callback: index => labels[index].slice(5).replace('-', '/')
+            },
+            grid: { color: 'rgba(51,65,85,0.4)' }
+          },
+          y: {
+            suggestedMin: 25, suggestedMax: 39,
+            afterFit(axis) { axis.width = main.chartArea.left; },
+            afterBuildTicks(axis) {
+              const spacing = (axis.max - axis.min) / 9;
+              axis.ticks = axis.ticks.filter(tick => Math.abs(tick.value - 32) >= spacing);
+              axis.ticks.push({ value: 32 });
+              axis.ticks.sort((a, b) => a.value - b.value);
+            },
+            ticks: {
+              autoSkip: false, maxTicksLimit: 6, callback: value => `${value}°`,
+              color: ctx => ctx.tick.value === 32 ? '#e2e8f0' : '#94a3b8'
+            },
+            border: { dash: ctx => ctx.tick.value === 32 ? [5, 4] : [] },
+            grid: { color: ctx => ctx.tick.value === 32 ? '#94a3b8' : 'rgba(51,65,85,0.6)' }
+          }
+        }
+      }
+    });
+  }
+
+  function sync(main) {
+    toggle.setAttribute('aria-expanded', String(!panel.hidden));
+    toggle.textContent = toggle.disabled ? 'Temperature unavailable'
+      : panel.hidden ? 'Show Temperature' : 'Hide Temperature';
+    if (panel.hidden) {
+      lower?.destroy();
+      lower = null;
+      return;
+    }
+    const { min, max } = main.scales.x;
+    selected = latestVisible = null;
+    for (let i = max; i >= min; i--) {
+      if (Number.isFinite(temps[i])) { latestVisible = i; break; }
+    }
+    showReading(latestVisible);
+    if (!lower) {
+      lower = createChart(main);
+    } else {
+      Object.assign(lower.options.scales.x, { min, max });
+      lower.options.layout.padding.right = main.width - main.chartArea.right;
+      lower.update('none');
+    }
+  }
+
+  return {
+    id: 'temperaturePanel',
+    afterInit(main) {
+      toggle.onclick = () => {
+        panel.hidden = !panel.hidden;
+        sync(main);
+      };
+    },
+    afterUpdate: sync,
+    afterEvent: trackDate,
+    afterDestroy() {
+      toggle.onclick = null;
+      lower?.destroy();
+    }
+  };
+}
+
 // Draw or redraw Chart.js chart
-function drawChart(labels, dailySnow, seasonalCum, predictionData = null, missingDates = []) {
+function drawChart(labels, dailySnow, seasonalCum, predictionData = null, missingDates = [], dailyTemps = []) {
   const canvas = document.getElementById('snowChart');
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
@@ -2255,6 +2480,8 @@ function drawChart(labels, dailySnow, seasonalCum, predictionData = null, missin
   if (resolvedZoomPlugin) {
     chartPlugins.push(resolvedZoomPlugin);
   }
+  const temperatures = temperaturePanel(labels, dailySnow, dailyTemps, resolvedZoomPlugin);
+  if (temperatures) chartPlugins.push(temperatures);
   if (missingIndices.length) {
     const missingShadingPlugin = {
       id: 'missingDataHighlight',
@@ -2333,7 +2560,13 @@ function drawChart(labels, dailySnow, seasonalCum, predictionData = null, missin
           const idx = items?.[0]?.dataIndex;
           if (idx == null) return;
           if (missingDateSet.has(labels[idx])) {
-            return ['ACIS reports missing data for this date.'];
+            return ['ACIS reports missing data for snowfall on this date.'];
+          }
+        },
+        afterBody: (items) => {
+          const temp = dailyTemps[items?.[0]?.dataIndex];
+          if (Number.isFinite(temp) && document.getElementById('temperature-panel')?.hidden === false) {
+            return `Average temperature: ${temp.toFixed(1)}°F`;
           }
         }
       }
@@ -2341,29 +2574,7 @@ function drawChart(labels, dailySnow, seasonalCum, predictionData = null, missin
   };
 
   if (resolvedZoomPlugin) {
-    pluginOptions.zoom = {
-      limits: {
-        x: {
-          min: 0,
-          max: seasonEndIndex
-        },
-        y: { min: 'original', max: 'original' }
-      },
-      pan: {
-        enabled: true,
-        mode: 'x',
-        modifierKey: 'shift'
-      },
-      zoom: {
-        wheel: {
-          enabled: true
-        },
-        pinch: {
-          enabled: true
-        },
-        mode: 'x'
-      }
-    };
+    pluginOptions.zoom = horizontalZoom(seasonEndIndex);
   }
 
   const missingLegendDataset = missingIndices.length ? {
@@ -2639,7 +2850,7 @@ function syncDataLinks(year) {
   const jsonLink = document.getElementById('json-link');
   const csvLink = document.getElementById('csv-link');
   if (!Number.isFinite(year)) return;
-  const jsonHref = `snowdata.php?v=2&startYear=${encodeURIComponent(year)}`;
+  const jsonHref = `snowdata.php?v=3&startYear=${encodeURIComponent(year)}`;
   const csvHref = `${jsonHref}&format=csv`;
   if (jsonLink) jsonLink.href = jsonHref;
   if (csvLink) {

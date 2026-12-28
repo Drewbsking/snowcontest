@@ -60,7 +60,10 @@
   <!-- RIGHT: Chart -->
   <section class="card" id="chart-card">
     <div class="chart-card-header">
-      <span>Daily Snow vs Cumulative Total</span>
+      <div class="snow-chart-heading">
+        <span>Daily Snow vs Cumulative Total</span>
+        <button type="button" id="temperature-toggle" aria-controls="temperature-panel" aria-expanded="false" disabled>Show Temperature</button>
+      </div>
       <span class="chart-sub">
         Bars show daily snowfall in inches. The line shows the total since July&nbsp;1.
         Zoom out to see the full season (Jul&nbsp;1 → Jun&nbsp;30).
@@ -87,6 +90,16 @@
       </div>
       <canvas id="snowChart" aria-label="Daily snowfall bar chart and cumulative snowfall line chart" role="img"></canvas>
     </div>
+    <div id="temperature-panel" hidden>
+      <div class="temperature-heading">
+        <span>Daily Average Temperature</span>
+        <span class="temperature-key"><span class="cold">≤ 32°F</span><span class="warm">&gt; 32°F</span></span>
+      </div>
+      <div id="temperature-reading"></div>
+      <div class="temperature-plot">
+        <canvas id="temperature-chart" role="img" aria-label="Daily average temperature in Fahrenheit, aligned with the dates on the snowfall chart"></canvas>
+      </div>
+    </div>
   </section>
 
   <!-- LEFT: Totals / Selector -->
@@ -112,6 +125,17 @@
         <div class="total-subhead">Projected Final Total</div>
         <div class="total-value" id="prediction-value">--</div>
         <div class="total-note" id="prediction-note"></div>
+      </div>
+      <div class="total-box" id="temperature-average" hidden>
+        <div class="total-subhead" id="temperature-average-title">7-Day Average Temperature</div>
+        <div class="total-value" id="temperature-average-value">--</div>
+        <div class="total-note" id="temperature-comparison"></div>
+        <div class="total-note" id="temperature-average-note"></div>
+      </div>
+      <div class="total-box" id="temperature-streak" hidden>
+        <div class="total-subhead" id="temperature-streak-title">Freezing Streak</div>
+        <div class="total-value" id="temperature-streak-value">--</div>
+        <div class="total-note" id="temperature-streak-note"></div>
       </div>
       <div class="total-box">
         <div class="total-subhead">Largest Daily Storm</div>
@@ -278,6 +302,7 @@
 <script src="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8/hammer.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js"></script>
 <script src="guess-utils.js"></script>
+<script src="temperature.js"></script>
 <script src="app.js"></script>
 <footer class="site-footer">
   <div class="footer-wrap">

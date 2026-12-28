@@ -11,6 +11,7 @@ function contextFor(page) {
     console: { warn() {}, error() {} }
   });
   vm.runInContext(read('guess-utils.js'), context);
+  vm.runInContext(read('temperature.js'), context);
   vm.runInContext(page === 'dashboard'
     ? read('app.js').split('// init page')[0]
     : read('winners.html').match(/<script>([\s\S]*?)<\/script>/)[1], context);
@@ -180,6 +181,55 @@ test('projections keep March dates aligned across leap years', async () => {
   assert.deepEqual(await firstDays(2027, 28), [1, 5, 5]);
   assert.deepEqual(await firstDays(2028, 28), [1, 3, 5]);
   assert.deepEqual(await firstDays(2028, 29), [1, 3, 3]);
+});
+
+test('temperature cards and chart use their own latest report and share snowfall history requests', async () => {
+  const context = contextFor('dashboard');
+  setClock(context, '2026-12-28T12:00:00');
+  const elements = {
+    'loading-overlay': { style: {} }, 'largest-storm-note': {}, snowChart: { getContext: () => ({}) },
+    'temperature-average': {}, 'temperature-average-title': {}, 'temperature-average-value': {},
+    'temperature-comparison': {}, 'temperature-average-note': {},
+    'temperature-streak': {}, 'temperature-streak-title': {}, 'temperature-streak-value': {},
+    'temperature-streak-note': {}, 'temperature-panel': { hidden: true }
+  };
+  context.document.getElementById = id => elements[id];
+  context.AbortController = AbortController;
+  context.syncDataLinks = context.updateContestResults = () => {};
+  context.getMissingPattern = () => null;
+  let chart, projection;
+  context.Chart = function (_, config) { chart = config; this.destroy = () => {}; };
+  context.updatePredictionDisplay = data => { projection = data; };
+  const requests = [];
+  context.fetch = async url => {
+    const year = Number(new URL(url, 'https://example.test/').searchParams.get('startYear'));
+    requests.push(year);
+    const daily = Array.from({ length: 8 }, (_, i) => ({
+      date: `${year}-12-${21 + i}`,
+      snow: year === 2026 && i >= 6 ? null : 1,
+      avg_temp_f: year === 2026 ? (i === 7 ? null : 32) : 20
+    }));
+    return { ok: true, json: async () => ({
+      daily, season_start: `${year}-07-01`, season_end: `${year + 1}-06-30`
+    }) };
+  };
+  await context.loadSeason(2026);
+  assert.equal(requests.length, 15);
+  assert.equal(projection.projectionStartDate, '2026-12-26');
+  assert.equal(projection.seasonCount, 14);
+  assert.equal(elements['temperature-average-value'].textContent, '32.0°F');
+  assert.match(elements['temperature-comparison'].textContent, /12.0°F warmer/);
+  assert.match(elements['temperature-average-note'].textContent, /14 prior seasons/);
+  assert.equal(elements['temperature-streak-value'].textContent, '7 days');
+  assert.match(elements['temperature-streak-note'].textContent, /Dec 27/);
+  const hover = index => chart.options.plugins.tooltip.callbacks.afterBody([{ dataIndex: index }]);
+  assert.equal(hover(6), undefined);
+  elements['temperature-panel'].hidden = false;
+  assert.match(hover(6), /32.0°F/);
+  assert.equal(hover(7), undefined);
+  context.updateTemperatureDisplay(null);
+  assert.equal(elements['temperature-average'].hidden, true);
+  assert.equal(elements['temperature-streak'].hidden, true);
 });
 
 test('only unreported days before today are marked missing on the dashboard', async () => {

@@ -20,6 +20,7 @@ function loadPage(page = 'dashboard', csv) {
     fetch: async file => ({ ok: true, text: async () => csv ?? read(file) })
   });
   vm.runInContext(read('guess-utils.js'), context);
+  vm.runInContext(read('temperature.js'), context);
   const code = page === 'dashboard' ? read('app.js').split('// init page')[0]
     : page === 'records' ? read('records.js')
     : read('winners.html').match(/<script>([\s\S]*?)<\/script>/)[1];

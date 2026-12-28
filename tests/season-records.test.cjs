@@ -24,6 +24,7 @@ function loadRecords() {
     },
     Chart: function (_, config) { Object.assign(this, config); this.update = () => {}; }
   });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'temperature.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'records.js'), 'utf8'), context);
   ids['to-date-chart'].parentElement = element();
   return { context, ids, ranges, tableBody };
@@ -96,6 +97,34 @@ test('monthly averages include dry months and exclude incomplete months and the 
     .children.slice(1).map(el => el.textContent);
   assert.deepEqual(details('Most Active Month'), ['January', '2 days on average', 'Record · Nov 2024 (5 days)']);
   assert.deepEqual(details('Snowiest Month'), ['February', '6″ on average', 'Record · Nov 2024 (15″)']);
+});
+
+test('temperature records require complete Dec–Feb averages but can use individual reported snow days and streaks', () => {
+  const { context } = loadRecords();
+  const winter = (year, days, value) => Array.from({ length: days }, (_, i) => ({
+    date: new Date(Date.UTC(year, 11, 1 + i)).toISOString().slice(0, 10),
+    avg_temp_f: value, snow: 0
+  }));
+  const leap = winter(2019, 91, 20);
+  leap[90].avg_temp_f = 29.1;
+  const partial = winter(2021, 90, -8);
+  partial[1].avg_temp_f = null;
+  partial[2].avg_temp_f = -9;
+  partial[2].snow = 0.1;
+  const records = [
+    context.computeSeasonStats({ daily: leap }, 2019),
+    context.computeSeasonStats({ daily: winter(2020, 90, 38) }, 2020),
+    context.computeSeasonStats({ daily: partial }, 2021),
+    context.computeSeasonStats({ daily: winter(2023, 90, 55) }, 2023)
+  ];
+  assert.equal(records[2].temperature.winterAverage, null);
+  assert.equal(records[3].temperature.winterAverage, null);
+  const cards = Object.fromEntries(context.temperatureRecords(records).map(card => [card.title, card]));
+  assert.equal(cards['Coldest Winter'].value, '20.1°F');
+  assert.equal(cards['Warmest Winter'].value, '38.0°F');
+  assert.equal(cards['Coldest Snowfall Day'].value, '-9.0°F');
+  assert.equal(cards['Longest Freezing Streak'].value, '91 days');
+  assert.equal(context.temperatureRecords([context.computeSeasonStats({ daily: [] }, 2020)]).length, 0);
 });
 
 test('records align leap and non-leap winters by date and stop at the latest observation', () => {

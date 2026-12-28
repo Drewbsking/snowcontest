@@ -443,7 +443,7 @@ body {
   max-width: var(--max-width);
   margin: 0 auto;
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   row-gap: 0.75rem;   /* tighter vertical spacing between sections */
   column-gap: 1.5rem; /* keep horizontal spacing the same */
   position: relative;
@@ -1186,6 +1186,67 @@ body {
   position: relative;
   width: 100%;
   height: clamp(320px, 45vh, 560px);
+}
+
+.snow-chart-heading,
+.temperature-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .4rem;
+  margin-bottom: .3rem;
+}
+
+#temperature-toggle {
+  background: #162337;
+  color: #bae6fd;
+  border: 1px solid #475569;
+  border-radius: .5rem;
+  padding: .4rem .7rem;
+  cursor: pointer;
+  font: inherit;
+  font-size: .78rem;
+}
+
+#temperature-toggle:enabled:hover,
+#temperature-toggle[aria-expanded="true"] {
+  color: #e0f2fe;
+  border-color: #38bdf8;
+  background: rgba(14,165,233,.15);
+}
+
+#temperature-toggle:disabled { color: var(--text-dim); cursor: default; }
+#temperature-panel {
+  margin-top: .65rem;
+  padding-top: .85rem;
+  border-top: 1px solid #334155;
+}
+
+.temperature-heading { font-size: .9rem; font-weight: 500; }
+.temperature-key { display: flex; gap: 1rem; font-size: .78rem; }
+.temperature-key span::before {
+  content: '';
+  display: inline-block;
+  width: .85rem;
+  margin-right: .35rem;
+  border-top: 3px solid;
+  vertical-align: middle;
+}
+
+.temperature-key .cold, .total-note.cold { color: #93c5fd; }
+.temperature-key .warm, .total-note.warm { color: #fdba74; }
+#temperature-reading {
+  font-size: .8rem;
+  color: #cbd5e1;
+  font-variant-numeric: tabular-nums;
+  margin-bottom: .4rem;
+}
+
+.temperature-plot { position: relative; width: 100%; height: 175px; }
+
+@media (max-width: 400px) {
+  #chart-card { padding-inline: .85rem; }
 }
 
 .no-snow-message {

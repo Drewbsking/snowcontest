@@ -316,6 +316,7 @@ function computeSeasonStats(json, startYear) {
     totalSnow,
     cumulative,
     daily,
+    temperature: SnowTemperature.season(daily, startYear, MEASURABLE_THRESHOLD, today),
     months: [...months.values()],
     januaryTotal: months.has(0) ? months.get(0).tenths / 10 : null,
     januaryYear,
@@ -362,6 +363,39 @@ function leadingMonths(months, metric, dateFormat) {
     ? `${Number(max.toFixed(1))} ${max === 1 ? 'day' : 'days'}`
     : `${formatInches(max / 10)}″`;
   return { names: names.join(', '), amount: amount + (leaders.length > 1 ? ' each' : '') };
+}
+
+function temperatureRecords(records) {
+  const cards = [];
+  const winters = records.filter(rec => Number.isFinite(rec.temperature?.winterAverage));
+  winters.sort((a, b) => a.temperature.winterAverage - b.temperature.winterAverage);
+  if (winters.length) {
+    for (const [title, rec] of [['Coldest Winter', winters[0]], ['Warmest Winter', winters.at(-1)]]) {
+      cards.push({
+        title, value: `${rec.temperature.winterAverage.toFixed(1)}°F`,
+        detail: `${rec.label} · Dec–Feb average`
+      });
+    }
+  }
+  const snowDays = records.map(rec => rec.temperature?.coldestSnowDay).filter(Boolean);
+  const coldest = snowDays.sort((a, b) => a.avg_temp_f - b.avg_temp_f)[0];
+  if (coldest) {
+    cards.push({
+      title: 'Coldest Snowfall Day', value: `${coldest.avg_temp_f.toFixed(1)}°F`,
+      detail: `${formatDateLabel(coldest.date)} · ${formatInches(coldest.snow)}″ snow`,
+      record: 'Daily average temperature'
+    });
+  }
+  const streaks = records.map(rec => rec.temperature?.longest).filter(Boolean);
+  const longest = streaks.sort((a, b) => b.length - a.length)[0];
+  if (longest) {
+    cards.push({
+      title: 'Longest Freezing Streak', value: `${longest.length} day${longest.length === 1 ? '' : 's'}`,
+      detail: `${formatDateLabel(longest.start)} → ${formatDateLabel(longest.end)}`,
+      record: 'Daily average ≤ 32°F'
+    });
+  }
+  return cards;
 }
 
 function renderSummary(records) {
@@ -617,6 +651,7 @@ function renderSummary(records) {
     });
   }
 
+  cards.push(...temperatureRecords(records));
   cards.forEach((card) => {
     const item = document.createElement('div');
     item.className = 'record-summary-item';
@@ -937,7 +972,7 @@ function renderSeasonCharts(records, today) {
 }
 
 async function fetchSeasonData(startYear) {
-  const res = await fetch(`snowdata.php?v=2&startYear=${encodeURIComponent(startYear)}`);
+  const res = await fetch(`snowdata.php?v=3&startYear=${encodeURIComponent(startYear)}`);
   if (!res.ok) {
     throw new Error(`Failed to load season ${startYear}`);
   }

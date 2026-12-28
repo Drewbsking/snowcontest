@@ -13,6 +13,7 @@
 //
 // ACIS "snow" element is daily snowfall in inches.
 // "M" = missing, "T" = trace (<0.1"), which we treat as 0.0 for totals.
+// "avgt" is the station's daily average temperature in degrees Fahrenheit.
 
 // detect csv output early
 $wantCsv = isset($_GET['format']) && strtolower($_GET['format']) === 'csv';
@@ -53,7 +54,22 @@ $SEASON_LABEL      = $startYear . '-' . ($startYear + 1);
 $now = time();
 $seasonClose = (new DateTimeImmutable($SEASON_END_DATE))->modify('+1 day')->getTimestamp();
 $CACHE_TTL_SECONDS = $now < $seasonClose + 7 * 86400 ? 3600 : 86400;
-$CACHE_VERSION = 2;
+$CACHE_VERSION = 3;
+
+function send_season_csv($startYear, $daily) {
+    header('Content-Disposition: attachment; filename=snow_' . $startYear . '.csv');
+    $out = fopen('php://output', 'w');
+    fputcsv($out, ['date', 'snow', 'seasonal_cum', 'avg_temp_f']);
+    foreach ($daily as $row) {
+        fputcsv($out, [
+            $row['date'] ?? '',
+            $row['snow'] ?? '',
+            $row['seasonal_cum'] ?? '',
+            $row['avg_temp_f'] ?? ''
+        ]);
+    }
+    fclose($out);
+}
 
 // Ensure cache directory exists
 $cacheDir = __DIR__ . '/cache';
@@ -73,7 +89,8 @@ if (file_exists($cacheFile)) {
 
     $firstDaily = $cached['daily'][0] ?? null;
     $hasDailyFields = $firstDaily
-        && array_key_exists('seasonal_cum', $firstDaily);
+        && array_key_exists('seasonal_cum', $firstDaily)
+        && array_key_exists('avg_temp_f', $firstDaily);
 
     $hasNewFields = $cached
         && (($cached['cache_version'] ?? null) === $CACHE_VERSION)
@@ -109,27 +126,13 @@ if (file_exists($cacheFile)) {
             return $payload;
         };
 
-        if ($wantCsv && $cached) {
-            // stream CSV from cached JSON
-            $fn = 'snow_' . $startYear . '.csv';
-            header('Content-Disposition: attachment; filename=' . $fn);
-            $out = fopen('php://output', 'w');
-            fputcsv($out, ['date','snow','seasonal_cum']);
-            $payload = $upgrade($cached);
-            foreach (($payload['daily'] ?? []) as $row) {
-                fputcsv($out, [
-                    $row['date'] ?? '',
-                    is_null($row['snow'] ?? null) ? '' : $row['snow'],
-                    is_null($row['seasonal_cum'] ?? null) ? '' : $row['seasonal_cum']
-                ]);
-            }
-            fclose($out);
-            exit;
+        $payload = $upgrade($cached);
+        if ($wantCsv) {
+            send_season_csv($startYear, $payload['daily']);
         } else {
-            $payload = $upgrade($cached);
             echo json_encode($payload);
-            exit;
         }
+        exit;
     }
 }
 
@@ -150,14 +153,12 @@ function fetch_json($url) {
 }
 
 function get_station_snow_data($sid, $startDate, $endDate) {
-    // ACIS StnData docs: sid=<station>, elems=snow returns
-    // daily snowfall in inches for each calendar day.
-    // "M" = missing; "T" = trace (<0.1"). We treat "T" as 0.0.
+    // ACIS returns the date followed by the requested elements in order.
     $url = 'https://data.rcc-acis.org/StnData?' . http_build_query([
         'sid'    => $sid,
         'sdate'  => $startDate,
         'edate'  => $endDate,
-        'elems'  => 'snow',
+        'elems'  => 'snow,avgt',
         'output' => 'json'
     ]);
     return fetch_json($url);
@@ -184,7 +185,7 @@ $rowsByDate = [];
 foreach ($stnData['data'] as $row) {
     $dateKey = $row[0] ?? null;
     if ($dateKey) {
-        $rowsByDate[$dateKey] = $row[1] ?? 'M';
+        $rowsByDate[$dateKey] = $row;
     }
 }
 
@@ -196,7 +197,8 @@ $seasonEndDt = new DateTimeImmutable($SEASON_END_DATE);
 
 for ($dt = $cursor; $dt <= $seasonEndDt; $dt = $dt->modify('+1 day')) {
     $date = $dt->format('Y-m-d');
-    $snowRaw = $rowsByDate[$date] ?? 'M';
+    $snowRaw = $rowsByDate[$date][1] ?? 'M';
+    $tempRaw = $rowsByDate[$date][2] ?? null;
 
     if ($snowRaw === 'M') {
         $snowIn = null;      // no report that day
@@ -213,6 +215,7 @@ for ($dt = $cursor; $dt <= $seasonEndDt; $dt = $dt->modify('+1 day')) {
     $daily[] = [
         'date'         => $date,
         'snow'         => $snowIn,
+        'avg_temp_f'   => is_numeric($tempRaw) ? (float)$tempRaw : null,
         // Back-compat: keep both keys; contest_cum mirrors seasonal_cum (full-season only)
         'contest_cum'  => $seasonalCum,
         'seasonal_cum' => $seasonalCum
@@ -224,7 +227,8 @@ $seasonalTotal = $seasonalCum;
 // -------- Final payload structure --------
 $payload = [
     'cache_version'  => $CACHE_VERSION,
-    'data_complete' => !in_array(null, array_column($daily, 'snow'), true),
+    'data_complete' => !in_array(null, array_column($daily, 'snow'), true)
+        && !in_array(null, array_column($daily, 'avg_temp_f'), true),
     'station_name'   => $STATION_NAME,
     'station_sid'    => $STATION_SID,
     'season_label'   => $SEASON_LABEL,
@@ -248,18 +252,7 @@ $payload = [
 @file_put_contents($cacheFile, json_encode($payload));
 
 if ($wantCsv) {
-    $fn = 'snow_' . $startYear . '.csv';
-    header('Content-Disposition: attachment; filename=' . $fn);
-    $out = fopen('php://output', 'w');
-    fputcsv($out, ['date','snow','seasonal_cum']);
-    foreach ($payload['daily'] as $row) {
-        fputcsv($out, [
-            $row['date'] ?? '',
-            is_null($row['snow'] ?? null) ? '' : $row['snow'],
-            is_null($row['seasonal_cum'] ?? null) ? '' : $row['seasonal_cum']
-        ]);
-    }
-    fclose($out);
+    send_season_csv($startYear, $payload['daily']);
     exit;
 }
 
