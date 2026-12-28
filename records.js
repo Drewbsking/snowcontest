@@ -1,6 +1,7 @@
 const FIRST_SEASON_YEAR = 2012;
 const MEASURABLE_THRESHOLD = 0.1;
 const HEAVY_DAY_THRESHOLD = 2.0;
+const THREE_INCH_DAY_THRESHOLD = 3.0;
 const MAJOR_DAY_THRESHOLD = 6.0;
 
 const summaryEl = document.getElementById('record-summary');
@@ -151,7 +152,9 @@ function computeSeasonStats(json, startYear) {
   const firstSnow = firstIndex >= 0 ? parseISODate(daily[firstIndex].date) : null;
   const lastSnow = lastIndex >= 0 ? parseISODate(daily[lastIndex].date) : null;
 
+  let snowDayCount = 0;
   let heavyDayCount = 0;
+  let threeInchDayCount = 0;
   let majorDayCount = 0;
   let streakLength = 0;
   let streakStart = null;
@@ -164,7 +167,6 @@ function computeSeasonStats(json, startYear) {
   let totalSnow = 0;
   let januaryTotal = 0;
   let januaryDataDays = 0;
-  let januarySnowDays = 0;
   let januaryMissingDays = 0;
   const januaryYear = startYear + 1;
   const today = new Date();
@@ -199,7 +201,7 @@ function computeSeasonStats(json, startYear) {
 
   daily.forEach((row) => {
     const day = parseISODate(row?.date);
-    const snow = typeof row?.snow === 'number' && !Number.isNaN(row.snow) ? row.snow : null;
+    const snow = Number.isFinite(row?.snow) ? row.snow : null;
     if (snow != null) {
       totalSnow += snow;
     }
@@ -207,23 +209,19 @@ function computeSeasonStats(json, startYear) {
       if (snow != null) {
         januaryTotal += snow;
         januaryDataDays += 1;
-        if (snow >= MEASURABLE_THRESHOLD) {
-          januarySnowDays += 1;
-        }
       } else if (day < today) {
         januaryMissingDays += 1;
       }
-    }
-    if (snow != null && snow >= HEAVY_DAY_THRESHOLD) {
-      heavyDayCount += 1;
-    }
-    if (snow != null && snow >= MAJOR_DAY_THRESHOLD) {
-      majorDayCount += 1;
     }
     if (snow != null && (largestDaily.value == null || snow > largestDaily.value)) {
       largestDaily = { value: snow, date: day };
     }
     if (snow != null && snow >= MEASURABLE_THRESHOLD) {
+      snowDayCount += 1;
+      if (snow >= HEAVY_DAY_THRESHOLD) heavyDayCount += 1;
+      if (snow >= THREE_INCH_DAY_THRESHOLD) threeInchDayCount += 1;
+      if (snow >= MAJOR_DAY_THRESHOLD) majorDayCount += 1;
+
       if (streakLength === 0) {
         streakStart = day;
       }
@@ -301,7 +299,10 @@ function computeSeasonStats(json, startYear) {
     firstSnowDayIndex: firstIndex >= 0 ? firstIndex : null,
     lastSnow,
     lastSnowDayIndex: lastIndex >= 0 ? lastIndex : null,
+    snowDayCount,
     heavyDayCount,
+    threeInchDayCount,
+    majorDayCount,
     longestLull: longest,
     longestStreak,
     longestStreakTotal,
@@ -311,10 +312,8 @@ function computeSeasonStats(json, startYear) {
     cumulative,
     daily,
     januaryTotal: januaryDataDays > 0 ? januaryTotal : null,
-    januarySnowDays: januaryDataDays > 0 ? januarySnowDays : null,
     januaryYear,
     januaryMissingDays,
-    majorDayCount,
     holidays,
     holidayHits,
     holidayTotal: holidays.length,
@@ -608,13 +607,6 @@ function renderTable(records) {
       ? `${formatInches(rec.largestDaily.value)}"${rec.largestDaily.date ? ` (${formatDateLabel(rec.largestDaily.date)})` : ''}`
       : '—';
 
-    const januaryTotalText = rec.januaryTotal != null
-      ? `${formatInches(rec.januaryTotal)}"`
-      : '—';
-    const januarySnowDaysText = rec.januarySnowDays != null
-      ? String(rec.januarySnowDays)
-      : '—';
-
     const holidayText = `${rec.holidayHits}/${rec.holidayTotal}` + (rec.allHolidaysSnowed ? ' ✓' : '');
 
     const cells = [
@@ -627,10 +619,10 @@ function renderTable(records) {
       longest,
       largestDay,
       `${formatInches(rec.totalSnow)}"`,
-      januaryTotalText,
-      januarySnowDaysText,
-      rec.heavyDayCount ? String(rec.heavyDayCount) : '0',
-      rec.majorDayCount ? String(rec.majorDayCount) : '0',
+      String(rec.snowDayCount),
+      String(rec.heavyDayCount),
+      String(rec.threeInchDayCount),
+      String(rec.majorDayCount),
       holidayText
     ];
 

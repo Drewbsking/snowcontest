@@ -14,19 +14,39 @@ function loadRecords() {
   });
   const ranges = ['today', 'to-date', 'full'].map(range => ({ ...element(), dataset: { range } }));
   const controls = { querySelectorAll: () => ranges };
+  const tableBody = element();
   const ids = {};
   const context = vm.createContext({
     document: {
       readyState: 'loading', addEventListener() {}, createElement: element,
       getElementById: id => ids[id] ??= element(),
-      querySelector: selector => selector === '.record-ranges' ? controls : null
+      querySelector: selector => selector === '.record-ranges' ? controls : tableBody
     },
     Chart: function (_, config) { Object.assign(this, config); this.update = () => {}; }
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'records.js'), 'utf8'), context);
   ids['to-date-chart'].parentElement = element();
-  return { context, ids, ranges };
+  return { context, ids, ranges, tableBody };
 }
+
+test('Season Snapshot counts each snow day at every threshold it reaches across the whole season', () => {
+  const { context, tableBody } = loadRecords();
+  const daily = [
+    { date: '2025-11-23', snow: 0.1 },
+    { date: '2025-12-01', snow: 0 },
+    { date: '2025-12-02', snow: 2 },
+    { date: '2026-01-10', snow: 2.9 },
+    { date: '2026-01-11', snow: 3 },
+    { date: '2026-02-05', snow: 5.9 },
+    { date: '2026-03-12', snow: 6 },
+    { date: '2026-03-13', snow: null }
+  ];
+  const record = context.computeSeasonStats({ daily }, 2025);
+  assert.equal(record.januaryTotal, 5.9);
+  context.renderTable([record]);
+  const cells = tableBody.children[0].children.map(cell => cell.textContent);
+  assert.deepEqual(cells.slice(8, 13), ['19.9"', '6', '5', '3', '1']);
+});
 
 test('records align leap and non-leap winters by date and stop at the latest observation', () => {
   const { context } = loadRecords();
