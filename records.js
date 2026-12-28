@@ -165,8 +165,7 @@ function computeSeasonStats(json, startYear) {
   let longestStreakCount = 0;
   let largestDaily = { value: null, date: null };
   let totalSnow = 0;
-  let januaryTotal = 0;
-  let januaryDataDays = 0;
+  const months = new Map();
   let januaryMissingDays = 0;
   const januaryYear = startYear + 1;
   const today = new Date();
@@ -202,21 +201,27 @@ function computeSeasonStats(json, startYear) {
   daily.forEach((row) => {
     const day = parseISODate(row?.date);
     const snow = Number.isFinite(row?.snow) ? row.snow : null;
+    const measurable = snow != null && snow >= MEASURABLE_THRESHOLD;
     if (snow != null) {
       totalSnow += snow;
     }
-    if (day && day.getMonth() === 0) {
-      if (snow != null) {
-        januaryTotal += snow;
-        januaryDataDays += 1;
-      } else if (day < today) {
-        januaryMissingDays += 1;
+    if (day && day <= today && snow != null) {
+      const index = day.getMonth();
+      if (!months.has(index)) {
+        months.set(index, { date: day, reports: 0, snowDays: 0, tenths: 0 });
       }
+      const month = months.get(index);
+      month.reports += 1;
+      if (measurable) month.snowDays += 1;
+      // Sum in tenths so equal snowfall totals tie even after many additions.
+      month.tenths += Math.round(snow * 10);
+    } else if (day && day.getMonth() === 0 && day < today) {
+      januaryMissingDays += 1;
     }
     if (snow != null && (largestDaily.value == null || snow > largestDaily.value)) {
       largestDaily = { value: snow, date: day };
     }
-    if (snow != null && snow >= MEASURABLE_THRESHOLD) {
+    if (measurable) {
       snowDayCount += 1;
       if (snow >= HEAVY_DAY_THRESHOLD) heavyDayCount += 1;
       if (snow >= THREE_INCH_DAY_THRESHOLD) threeInchDayCount += 1;
@@ -311,7 +316,8 @@ function computeSeasonStats(json, startYear) {
     totalSnow,
     cumulative,
     daily,
-    januaryTotal: januaryDataDays > 0 ? januaryTotal : null,
+    months: [...months.values()],
+    januaryTotal: months.has(0) ? months.get(0).tenths / 10 : null,
     januaryYear,
     januaryMissingDays,
     holidays,
@@ -320,6 +326,42 @@ function computeSeasonStats(json, startYear) {
     allHolidaysSnowed: holidays.length > 0 && holidayHits === holidays.length,
     dataLastUpdated: determineLastDataDate(daily)
   };
+}
+
+function monthlyAverages(records) {
+  const currentYear = getCurrentSeasonStartYear(new Date());
+  const totals = new Map();
+  for (const record of records) {
+    if (record.startYear >= currentYear) continue;
+    for (const month of record.months) {
+      const index = month.date.getMonth();
+      const daysInMonth = new Date(month.date.getFullYear(), index + 1, 0).getDate();
+      if (month.reports !== daysInMonth) continue;
+      if (!totals.has(index)) {
+        totals.set(index, { date: month.date, count: 0, snowDays: 0, tenths: 0 });
+      }
+      const total = totals.get(index);
+      total.count += 1;
+      total.snowDays += month.snowDays;
+      total.tenths += month.tenths;
+    }
+  }
+  return [...totals.values()].map(total => ({
+    date: total.date,
+    snowDays: total.snowDays / total.count,
+    tenths: total.tenths / total.count
+  }));
+}
+
+function leadingMonths(months, metric, dateFormat) {
+  const max = Math.max(0, ...months.map(month => month[metric]));
+  if (!max) return null;
+  const leaders = months.filter(month => month[metric] === max);
+  const names = leaders.map(month => month.date.toLocaleDateString('en-US', dateFormat));
+  const amount = metric === 'snowDays'
+    ? `${Number(max.toFixed(1))} ${max === 1 ? 'day' : 'days'}`
+    : `${formatInches(max / 10)}″`;
+  return { names: names.join(', '), amount: amount + (leaders.length > 1 ? ' each' : '') };
 }
 
 function renderSummary(records) {
@@ -393,6 +435,19 @@ function renderSummary(records) {
   const cleanSweepSeasons = records.filter((rec) => rec.allHolidaysSnowed);
 
   const cards = [];
+  const averages = monthlyAverages(records);
+  const months = records.flatMap(record => record.months);
+  for (const [metric, title] of [['snowDays', 'Most Active Month'], ['tenths', 'Snowiest Month']]) {
+    const average = leadingMonths(averages, metric, { month: 'long' });
+    const record = leadingMonths(months, metric, { month: 'short', year: 'numeric' });
+    if (!record) continue;
+    cards.push({
+      title,
+      value: average ? average.names : record.names,
+      detail: average ? `${average.amount} on average` : `${record.amount} recorded`,
+      record: average ? `Record · ${record.names} (${record.amount})` : null
+    });
+  }
 
   const timelineEvents = [];
   if (earliestFirst?.firstSnow) {
@@ -573,10 +628,11 @@ function renderSummary(records) {
     valueDiv.textContent = card.value;
     item.appendChild(labelDiv);
     item.appendChild(valueDiv);
-    if (card.detail) {
+    for (const text of [card.detail, card.record]) {
+      if (!text) continue;
       const detailDiv = document.createElement('div');
       detailDiv.className = 'record-detail';
-      detailDiv.textContent = card.detail;
+      detailDiv.textContent = text;
       item.appendChild(detailDiv);
     }
     summaryEl.appendChild(item);
@@ -607,6 +663,10 @@ function renderTable(records) {
       ? `${formatInches(rec.largestDaily.value)}"${rec.largestDaily.date ? ` (${formatDateLabel(rec.largestDaily.date)})` : ''}`
       : '—';
 
+    const monthText = metric => {
+      const leaders = leadingMonths(rec.months, metric, { month: 'short' });
+      return leaders ? `${leaders.names}\n${leaders.amount}` : '—';
+    };
     const holidayText = `${rec.holidayHits}/${rec.holidayTotal}` + (rec.allHolidaysSnowed ? ' ✓' : '');
 
     const cells = [
@@ -623,6 +683,8 @@ function renderTable(records) {
       String(rec.heavyDayCount),
       String(rec.threeInchDayCount),
       String(rec.majorDayCount),
+      monthText('snowDays'),
+      monthText('tenths'),
       holidayText
     ];
 

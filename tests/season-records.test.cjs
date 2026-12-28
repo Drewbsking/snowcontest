@@ -46,6 +46,56 @@ test('Season Snapshot counts each snow day at every threshold it reaches across 
   context.renderTable([record]);
   const cells = tableBody.children[0].children.map(cell => cell.textContent);
   assert.deepEqual(cells.slice(8, 13), ['19.9"', '6', '5', '3', '1']);
+  assert.deepEqual(cells.slice(13, 15), ['Jan\n2 days', 'Mar\n6″']);
+});
+
+test('monthly leaders preserve ties in days and inches and leave snowless seasons blank', () => {
+  const { context, tableBody } = loadRecords();
+  const daily = [
+    { date: '2024-12-12', snow: 0.1 },
+    { date: '2024-12-13', snow: 0.2 },
+    { date: '2025-01-01', snow: 0.3 },
+    { date: '2025-02-01', snow: 0.1 },
+    { date: '2025-02-02', snow: 0.1 }
+  ];
+  context.renderTable([
+    context.computeSeasonStats({ daily }, 2024),
+    context.computeSeasonStats({ daily: [
+      { date: '2023-12-01', snow: 0 }, { date: '2024-01-01', snow: null }
+    ] }, 2023)
+  ]);
+  const leaders = tableBody.children.map(row => row.children.slice(13, 15).map(cell => cell.textContent));
+  assert.deepEqual(leaders, [['Dec, Feb\n2 days each', 'Dec, Jan\n0.3″ each'], ['—', '—']]);
+});
+
+test('monthly averages include dry months and exclude incomplete months and the active season', () => {
+  const { context, ids } = loadRecords();
+  vm.runInContext(`Date = class extends Date {
+    constructor(...args) { super(...(args.length ? args : ['2024-12-28T12:00:00'])); }
+  }`, context);
+  const month = (year, number, amounts) => Array.from(
+    { length: new Date(year, number, 0).getDate() },
+    (_, i) => ({
+      date: new Date(Date.UTC(year, number - 1, i + 1)).toISOString().slice(0, 10),
+      snow: i < amounts.length ? amounts[i] : 0
+    })
+  );
+  const records = [
+    context.computeSeasonStats({ daily: [
+      ...month(2023, 1, [1, 1, 1, 1]), ...month(2023, 2, [5])
+    ] }, 2022),
+    context.computeSeasonStats({ daily: [
+      ...month(2024, 1, []), ...month(2024, 2, [7]),
+      ...month(2024, 3, [3, 3, 3, null])
+    ] }, 2023),
+    context.computeSeasonStats({ daily: month(2024, 11, [3, 3, 3, 3, 3]) }, 2024)
+  ];
+  context.renderSummary(records);
+  const cards = ids['record-summary'].children.filter(item => item.className === 'record-summary-item');
+  const details = title => cards.find(card => card.children[0].textContent === title)
+    .children.slice(1).map(el => el.textContent);
+  assert.deepEqual(details('Most Active Month'), ['January', '2 days on average', 'Record · Nov 2024 (5 days)']);
+  assert.deepEqual(details('Snowiest Month'), ['February', '6″ on average', 'Record · Nov 2024 (15″)']);
 });
 
 test('records align leap and non-leap winters by date and stop at the latest observation', () => {

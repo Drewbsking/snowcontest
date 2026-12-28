@@ -614,7 +614,7 @@ body {
   display: grid;
   gap: .75rem;
   margin-top: .6rem;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
 }
 
 .record-timeline {
@@ -765,7 +765,16 @@ body {
   width: 100%;
   border-collapse: collapse;
   font-size: .8rem;
-  min-width: 520px;
+  min-width: 1100px;
+}
+
+/* Keep the season visible when comparing the monthly leaders on narrow screens. */
+.record-table tr > :first-child {
+  position: sticky;
+  left: 0;
+  background: var(--panel);
+  white-space: nowrap;
+  box-shadow: 1px 0 rgba(71,85,105,.5);
 }
 
 .record-table thead th {
@@ -780,6 +789,7 @@ body {
 
 .record-table tbody td {
   padding: .45rem .5rem;
+  white-space: pre-line;
   border-bottom: 1px solid rgba(71,85,105,0.3);
   color: var(--text-main);
 }
