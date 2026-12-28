@@ -26,13 +26,40 @@
     <a href="live-tv.html">Live TV</a>
   </nav>
 </div>
-<div class="wrap">
+<main class="wrap records-page">
+  <section class="card" id="to-date-card" aria-labelledby="cumulative-heading">
+    <div class="record-chart-heading">
+      <div>
+        <h1 id="cumulative-heading">Cumulative Snowfall</h1>
+        <div class="chart-sub" id="to-date-label" aria-live="polite"></div>
+      </div>
+      <div class="record-ranges" role="group" aria-label="Chart date range" hidden>
+        <button type="button" data-range="today" aria-pressed="false" title="Show 15 days on either side of today">Zoom to today</button>
+        <button type="button" data-range="to-date" aria-pressed="false" title="Show July 1 through today">Season to date</button>
+        <button type="button" data-range="full" aria-pressed="true" title="Show July 1 through June 30">Entire season</button>
+      </div>
+    </div>
+    <div id="records-loading" class="record-loading" role="status">Loading snowfall records…</div>
+    <div class="record-line-wrap" hidden>
+      <canvas id="to-date-chart" aria-label="Cumulative snowfall in inches by season" aria-describedby="to-date-label season-total-date" role="img"></canvas>
+    </div>
+    <div class="record-chart-footer">
+      <span id="season-total-date"></span>
+      <button type="button" id="clear-highlights" hidden disabled>Clear highlights</button>
+    </div>
+  </section>
+
+  <section class="card" id="season-total-card" aria-labelledby="totals-heading">
+    <h2 id="totals-heading">Season Total Snowfall</h2>
+    <div class="chart-sub" id="highlight-help" hidden>Select lines or totals to highlight seasons.</div>
+    <div class="record-chart" id="season-total-chart" role="group" aria-label="Season total snowfall in inches" aria-describedby="highlight-help"></div>
+  </section>
+
   <section class="card" id="records-summary-card">
     <div class="chart-card-header">
       <span>Season Records</span>
       <span class="chart-sub">Highs, lows, and streaks across every tracked season.</span>
     </div>
-    <div id="records-loading" class="record-loading">Compiling cross-season stats…</div>
     <div class="record-summary-grid" id="record-summary" hidden></div>
   </section>
 
@@ -65,37 +92,7 @@
       </table>
     </div>
   </section>
-
-  <section class="card" id="season-total-card">
-    <div class="chart-card-header">
-      <span>Season Total Snowfall</span>
-      <span class="chart-sub">Totals by contest season.</span>
-    </div>
-    <div class="record-chart-board">
-      <div class="record-chart-board-top">
-        <div class="record-chart-title">Season Totals</div>
-        <div class="record-chart-board-date" id="season-total-date"></div>
-      </div>
-      <div class="record-chart" id="season-total-chart" role="list" aria-label="Season total snowfall bar chart"></div>
-    </div>
-  </section>
-
-  <section class="card" id="to-date-card">
-    <div class="chart-card-header">
-      <span>Cumulative Snowfall To-Date</span>
-      <span class="chart-sub">Past seasons shown through season end; current season through today's date.</span>
-    </div>
-    <div class="record-chart-board">
-      <div class="record-chart-board-top">
-        <div class="record-chart-title">To-Date Cumulative</div>
-        <div class="record-chart-board-date" id="to-date-label"></div>
-      </div>
-      <div class="record-line-wrap">
-        <canvas id="to-date-chart" aria-label="Cumulative snowfall to-date line chart" role="img"></canvas>
-      </div>
-    </div>
-  </section>
-</div>
+</main>
 
 <script src="snow.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4" defer></script>

@@ -1,7 +1,4 @@
-const SEASON_START_YEARS = [
-  2012, 2013, 2014, 2015, 2016, 2017, 2018,
-  2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026
-];
+const FIRST_SEASON_YEAR = 2012;
 const MEASURABLE_THRESHOLD = 0.1;
 const HEAVY_DAY_THRESHOLD = 2.0;
 const MAJOR_DAY_THRESHOLD = 6.0;
@@ -16,8 +13,6 @@ const toDateChartEl = document.getElementById('to-date-chart');
 const toDateLabelEl = document.getElementById('to-date-label');
 
 let toDateChart = null;
-
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 function seasonLabel(year) {
   return `${year}-${year + 1}`;
@@ -57,55 +52,39 @@ function getCurrentSeasonStartYear(today) {
   return month >= 7 ? year : year - 1;
 }
 
-function makeUtcDate(year, monthIndex, day) {
-  return new Date(Date.UTC(year, monthIndex, day));
+// Use a common July–June calendar with Feb 29 so March dates line up in every winter.
+const monthDayFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const calendar = Array.from({ length: 366 }, (_, index) => {
+  const date = new Date(Date.UTC(1999, 6, 1 + index));
+  return {
+    key: date.toISOString().slice(5, 10),
+    label: monthDayFormat.format(date)
+  };
+});
+const dayIndex = new Map(calendar.map((day, index) => [day.key, index]));
+
+function calendarIndex(date) {
+  const key = new Date(Date.UTC(2000, date.getMonth(), date.getDate())).toISOString().slice(5, 10);
+  return dayIndex.get(key);
 }
 
-function getSeasonAsOfDate(startYear, today) {
-  const monthIndex = today.getMonth();
-  const day = today.getDate();
-  const targetYear = monthIndex >= 6 ? startYear : startYear + 1;
-  let asOf = makeUtcDate(targetYear, monthIndex, day);
-  if (asOf.getUTCMonth() !== monthIndex) {
-    asOf = makeUtcDate(targetYear, monthIndex + 1, 0);
+function chartRange(mode, todayIndex) {
+  const last = calendar.length - 1;
+  if (mode === 'today') {
+    return { min: Math.max(0, todayIndex - 15), max: Math.min(last, todayIndex + 15) };
   }
-  return asOf;
+  return { min: 0, max: mode === 'to-date' ? todayIndex : last };
 }
 
-function getSeasonToDateIndex(startYear, today) {
-  const seasonStart = makeUtcDate(startYear, 6, 1);
-  const asOf = getSeasonAsOfDate(startYear, today);
-  const diff = Math.floor((asOf - seasonStart) / MS_PER_DAY);
-  return Math.max(0, diff);
-}
-
-function buildSeasonMonthTicks(startYear) {
-  const seasonStart = makeUtcDate(startYear, 6, 1);
-  const monthFormatter = new Intl.DateTimeFormat(undefined, {
-    month: 'short',
-    timeZone: 'UTC'
+function seasonSeries(record, todayIndex, isCurrent) {
+  const data = new Array(calendar.length).fill(null);
+  record.daily.forEach((row, index) => {
+    if (!row?.date || !Number.isFinite(row.snow) || !Number.isFinite(record.cumulative[index])) return;
+    const day = dayIndex.get(row.date.slice(5, 10));
+    if (day === undefined || (isCurrent && day > todayIndex)) return;
+    data[day] = record.cumulative[index];
   });
-  const ticks = [];
-
-  for (let offset = 0; offset < 12; offset += 1) {
-    const monthIndex = (6 + offset) % 12;
-    const year = monthIndex >= 6 ? startYear : startYear + 1;
-    const monthStart = makeUtcDate(year, monthIndex, 1);
-    const value = Math.floor((monthStart - seasonStart) / MS_PER_DAY);
-    ticks.push({
-      value,
-      label: monthFormatter.format(monthStart)
-    });
-  }
-
-  return ticks;
-}
-
-function getSeasonDayIndex(startYear, monthIndex, dayOfMonth) {
-  const seasonStart = makeUtcDate(startYear, 6, 1);
-  const targetYear = monthIndex >= 6 ? startYear : startYear + 1;
-  const targetDate = makeUtcDate(targetYear, monthIndex, dayOfMonth);
-  return Math.floor((targetDate - seasonStart) / MS_PER_DAY);
+  return data;
 }
 
 function getNthWeekdayOfMonth(year, month1to12, weekday0to6, nth) {
@@ -142,7 +121,7 @@ function determineLastDataDate(dailyRows) {
     if (!row) continue;
     const dateStr = row.date;
     const snowVal = row.snow;
-    if (dateStr && (snowVal !== null && snowVal !== 'M')) {
+    if (dateStr && Number.isFinite(snowVal)) {
       const parsed = parseISODate(dateStr);
       if (parsed) return parsed;
     }
@@ -665,230 +644,242 @@ function renderTable(records) {
   });
 }
 
-function renderTotalsChart(records) {
-  if (!totalsChartEl) return;
-  totalsChartEl.innerHTML = '';
-  const sorted = [...records].sort((a, b) => a.startYear - b.startYear);
-  const maxTotal = sorted.reduce((max, rec) => {
-    const total = rec.totalSnow ?? 0;
-    return total > max ? total : max;
-  }, 0);
+const seasonColors = [
+  '#38bdf8', '#fbbf24', '#34d399', '#c4b5fd', '#fb7185',
+  '#2dd4bf', '#fb923c', '#a3e635', '#e879f9', '#818cf8',
+  '#fdba74', '#67e8f9', '#f9a8d4', '#86efac', '#cbd5e1'
+];
 
-  if (!maxTotal) {
-    const empty = document.createElement('div');
-    empty.className = 'record-chart-empty';
-    empty.textContent = 'No snowfall totals available yet.';
-    totalsChartEl.appendChild(empty);
-    return;
-  }
+function renderTotalsChart(seasons, toggle, interactive) {
+  const buttons = new Map();
+  if (!totalsChartEl) return buttons;
+  totalsChartEl.replaceChildren();
+  const maxTotal = Math.max(...seasons.map(season => season.total), 0);
 
-  sorted.forEach((rec) => {
-    const total = rec.totalSnow ?? 0;
-    const row = document.createElement('div');
-    row.className = 'record-chart-row';
-    row.setAttribute('role', 'listitem');
-    row.setAttribute('aria-label', `${rec.label}: ${formatInches(total)} inches`);
+  seasons.forEach(({ year, total, color, isCurrent, lastIndex }) => {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'record-chart-row' + (isCurrent ? ' is-current' : '');
+    row.style.setProperty('--season-color', color);
+    row.disabled = !interactive || lastIndex < 0;
+    row.setAttribute('aria-pressed', 'false');
+    row.setAttribute('aria-controls', 'to-date-chart');
+    row.setAttribute('aria-label', `${seasonLabel(year)}, ${lastIndex < 0 ? 'no reports' : formatInches(total) + ' inches'}`);
+    row.onclick = () => toggle(year);
 
-    const label = document.createElement('div');
+    const label = document.createElement('span');
     label.className = 'record-chart-bar-label';
-    label.textContent = rec.label;
+    label.textContent = `${year}–${String(year + 1).slice(-2)}`;
 
-    const track = document.createElement('div');
+    const track = document.createElement('span');
     track.className = 'record-chart-bar-track';
-
-    const fill = document.createElement('div');
+    const fill = document.createElement('span');
     fill.className = 'record-chart-bar-fill';
-    const percent = total > 0 ? Math.max((total / maxTotal) * 100, 6) : 0;
-    fill.style.width = `${percent}%`;
-
-    const value = document.createElement('div');
-    value.className = 'record-chart-bar-value';
-    value.textContent = `${formatInches(total)}"`;
-
+    fill.style.width = `${maxTotal ? (total / maxTotal) * 100 : 0}%`;
     track.appendChild(fill);
-    row.appendChild(label);
-    row.appendChild(track);
-    row.appendChild(value);
+
+    const value = document.createElement('span');
+    value.className = 'record-chart-bar-value';
+    value.textContent = lastIndex < 0 ? '—' : `${formatInches(total)}″`;
+    row.append(label, track, value);
     totalsChartEl.appendChild(row);
+    buttons.set(year, row);
   });
+  return buttons;
 }
 
-function renderTotalsDate() {
-  if (!totalsDateEl) return;
-  const today = new Date();
-  const label = today.toLocaleDateString(undefined, {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric'
-  });
-  totalsDateEl.textContent = label;
-}
-
-function renderToDateChart(records) {
-  if (!toDateChartEl) return;
-  if (typeof Chart === 'undefined') {
-    if (toDateLabelEl) {
-      toDateLabelEl.textContent = 'Chart unavailable.';
+function todayMarker(todayIndex) {
+  return {
+    id: 'recordsToday',
+    beforeDatasetsDraw({ ctx, chartArea, scales }) {
+      const x = scales.x.getPixelForValue(todayIndex);
+      const { top, bottom, left, right } = chartArea;
+      ctx.save();
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = 'rgba(186, 230, 253, .65)';
+      ctx.beginPath();
+      ctx.moveTo(x, top);
+      ctx.lineTo(x, bottom);
+      ctx.stroke();
+      ctx.fillStyle = '#bae6fd';
+      ctx.font = '600 11px system-ui';
+      ctx.textAlign = 'center';
+      const label = `Today · ${calendar[todayIndex].label}`;
+      const half = ctx.measureText(label).width / 2;
+      ctx.fillText(label, Math.max(left + half, Math.min(right - half, x)), top - 8);
+      ctx.restore();
     }
+  };
+}
+
+function renderSeasonCharts(records, today) {
+  const currentYear = getCurrentSeasonStartYear(today);
+  const todayIndex = calendarIndex(today);
+  const seasons = [...records].sort((a, b) => b.startYear - a.startYear).map(record => {
+    const year = record.startYear;
+    const isCurrent = year === currentYear;
+    const data = seasonSeries(record, todayIndex, isCurrent);
+    const lastIndex = data.findLastIndex(Number.isFinite);
+    const age = currentYear - year;
+    const color = seasonColors[age] || `hsl(${(age * 137) % 360}, 75%, 72%)`;
+    return { year, isCurrent, data, lastIndex, color, total: data[lastIndex] ?? 0 };
+  });
+  const current = seasons.find(season => season.isCurrent);
+  if (totalsDateEl && current) {
+    totalsDateEl.textContent = current.lastIndex < 0
+      ? `${seasonLabel(currentYear)} · Awaiting first report`
+      : `${seasonLabel(currentYear)} · ${formatInches(current.total)}″ through ${calendar[current.lastIndex].label}`;
+  }
+
+  const seasonCount = seasons.filter(season => season.lastIndex >= 0).length;
+  const interactive = toDateChartEl && typeof Chart !== 'undefined' && seasonCount > 0;
+  const selected = new Set();
+  const buttons = renderTotalsChart(seasons, toggle, interactive);
+  const clearButton = document.getElementById('clear-highlights');
+  const ranges = document.querySelector('.record-ranges');
+  if (!interactive) {
+    toDateLabelEl.textContent = typeof Chart === 'undefined' ? 'Chart unavailable.' : 'No cumulative data available.';
     return;
   }
 
-  const today = new Date();
-  const currentSeasonYear = getCurrentSeasonStartYear(today);
-  const sorted = [...records].sort((a, b) => a.startYear - b.startYear);
-  const datasets = [];
-  let maxIndex = 0;
+  const datasets = seasons.map(({ year, color, isCurrent, data, lastIndex }) => ({
+    label: seasonLabel(year),
+    year,
+    data,
+    borderColor: color,
+    backgroundColor: color,
+    borderWidth: isCurrent ? 3 : 1.6,
+    pointRadius: point => isCurrent && point.dataIndex === lastIndex ? 4 : 0,
+    pointHitRadius: 7,
+    spanGaps: true
+  }));
 
-  const recentPalette = ['#38bdf8', '#f59e0b', '#34d399', '#f87171', '#22d3ee', '#60a5fa'];
+  function toggle(year) {
+    if (selected.has(year)) selected.delete(year);
+    else selected.add(year);
+    updateHighlights();
+  }
 
-  sorted.forEach((rec) => {
-    if (!Array.isArray(rec.cumulative) || !rec.cumulative.length) return;
-    const isCurrentSeason = rec.startYear === currentSeasonYear;
-    const endIndex = isCurrentSeason
-      ? Math.min(getSeasonToDateIndex(rec.startYear, today), rec.cumulative.length - 1)
-      : rec.cumulative.length - 1;
-    if (endIndex < 0) return;
+  function updateChartLabel() {
+    const { min, max } = toDateChart.options.scales.x;
+    const count = selected.size
+      ? `${selected.size} highlighted`
+      : `${seasonCount} ${seasonCount === 1 ? 'season' : 'seasons'}`;
+    toDateLabelEl.textContent = `${calendar[min].label} – ${calendar[max].label} · ${count}`;
+  }
 
-    let firstMeasurableIndex = -1;
-    for (let i = 0; i <= endIndex; i += 1) {
-      const dailyRow = rec.daily?.[i];
-      const snowVal = dailyRow?.snow;
-      if (typeof snowVal === 'number' && !Number.isNaN(snowVal) && snowVal >= MEASURABLE_THRESHOLD) {
-        firstMeasurableIndex = i;
-        break;
-      }
-    }
-    if (firstMeasurableIndex < 0 || endIndex < firstMeasurableIndex) return;
-
-    const data = [];
-    for (let i = firstMeasurableIndex; i <= endIndex; i += 1) {
-      const val = rec.cumulative[i];
-      if (typeof val === 'number' && !Number.isNaN(val)) {
-        data.push({ x: i, y: val });
-      }
-    }
-    if (!data.length) return;
-    maxIndex = Math.max(maxIndex, endIndex);
-
-    const recency = currentSeasonYear - rec.startYear;
-    let color = 'rgba(148,163,184,0.35)';
-    let width = 1.2;
-    let dash = [4, 4];
-    if (recency >= 0 && recency < recentPalette.length) {
-      color = recentPalette[recency];
-      width = recency === 0 ? 2.6 : 1.7;
-      dash = [];
-    }
-
-    datasets.push({
-      label: rec.label,
-      data,
-      borderColor: color,
-      borderWidth: width,
-      borderDash: dash,
-      tension: 0.25,
-      pointRadius: 0,
-      pointHitRadius: 6,
-      spanGaps: true
+  function updateHighlights(previewYear = null) {
+    clearButton.disabled = !selected.size;
+    datasets.forEach((dataset, index) => {
+      const { year, color, isCurrent } = seasons[index];
+      const highlighted = selected.has(year) || year === previewYear;
+      const dimmed = (selected.size || previewYear !== null) && !highlighted;
+      buttons.get(year).setAttribute('aria-pressed', String(selected.has(year)));
+      dataset.borderColor = dataset.backgroundColor = dimmed ? 'rgba(148,163,184,.2)' : color;
+      const defaultWidth = isCurrent ? 3 : 1.6;
+      dataset.borderWidth = highlighted ? 3.2 : dimmed ? 1 : defaultWidth;
+      dataset.order = highlighted ? -1 : 0;
     });
-  });
+    // Compare selected seasons on the same date. Otherwise identify just the nearest line.
+    const tooltip = toDateChart.options.plugins.tooltip;
+    tooltip.mode = selected.size ? 'index' : 'nearest';
+    tooltip.axis = selected.size ? 'x' : 'xy';
+    updateChartLabel();
+    toDateChart.update('none');
+  }
 
-  if (!datasets.length) {
-    if (toDateLabelEl) {
-      toDateLabelEl.textContent = 'No cumulative data available.';
+  function setRange(mode) {
+    const { min, max } = chartRange(mode, todayIndex);
+    for (const button of ranges.querySelectorAll('button')) {
+      button.setAttribute('aria-pressed', String(button.dataset.range === mode));
     }
-    return;
+    toDateChart.options.scales.x.min = min;
+    toDateChart.options.scales.x.max = max;
+    updateChartLabel();
+    toDateChart.update('none');
   }
 
-  const rootStyles = getComputedStyle(document.documentElement);
-  const textMain = rootStyles.getPropertyValue('--text-main').trim() || '#e2e8f0';
-  const textDim = rootStyles.getPropertyValue('--text-dim').trim() || '#94a3b8';
-  const gridColor = 'rgba(148,163,184,0.14)';
-
-  if (toDateChart) {
-    toDateChart.destroy();
+  // Preview a season while browsing the totals, without disturbing pinned comparisons.
+  buttons.forEach((button, year) => {
+    if (button.disabled) return;
+    button.onpointerenter = event => {
+      if (event.pointerType === 'mouse' && !selected.size) updateHighlights(year);
+    };
+    button.onpointerleave = event => {
+      if (event.pointerType === 'mouse' && !selected.size) updateHighlights();
+    };
+  });
+  clearButton.onclick = () => {
+    selected.clear();
+    updateHighlights();
+  };
+  for (const button of ranges.querySelectorAll('button')) {
+    button.onclick = () => setRange(button.dataset.range);
   }
 
-  const seasonWindowStart = getSeasonDayIndex(currentSeasonYear, 9, 1); // Oct 1
-  const seasonWindowEnd = getSeasonDayIndex(currentSeasonYear, 4, 31); // May 31
-  const xMin = seasonWindowStart;
-  const xMax = Math.min(maxIndex, seasonWindowEnd);
-  const monthTicks = buildSeasonMonthTicks(currentSeasonYear)
-    .filter((tick) => tick.value >= xMin && tick.value <= xMax);
-  const monthLabelByValue = new Map(monthTicks.map((tick) => [tick.value, tick.label]));
+  function nearLine(event, points) {
+    const point = points[0]?.element;
+    return point && Math.abs(point.x - event.x) <= 16 && Math.abs(point.y - event.y) <= 10;
+  }
+  const grid = { color: 'rgba(148,163,184,.14)' };
+  const tickColor = '#afbed2';
+  if (toDateChart) toDateChart.destroy();
+  toDateChartEl.parentElement.hidden = false;
+  ranges.hidden = false;
+  clearButton.hidden = false;
+  document.getElementById('highlight-help').hidden = false;
   toDateChart = new Chart(toDateChartEl, {
     type: 'line',
-    data: { datasets },
+    data: { labels: calendar.map(day => day.label), datasets },
+    plugins: [todayMarker(todayIndex)],
     options: {
+      animation: false,
       responsive: true,
       maintainAspectRatio: false,
+      layout: { padding: { top: 22 } },
       interaction: { mode: 'nearest', intersect: false },
+      onClick(event, points) {
+        if (nearLine(event, points)) toggle(datasets[points[0].datasetIndex].year);
+      },
+      onHover(event, points) {
+        toDateChartEl.style.cursor = nearLine(event, points) ? 'pointer' : 'default';
+      },
       scales: {
         x: {
-          type: 'linear',
-          min: xMin,
-          max: xMax,
-          afterBuildTicks: (scale) => {
-            if (!monthTicks.length) return;
-            scale.ticks = monthTicks.map((tick) => ({ value: tick.value }));
+          grid,
+          afterBuildTicks(scale) {
+            if (scale.max - scale.min > 65) {
+              scale.ticks = scale.ticks.filter(tick => calendar[tick.value].key.endsWith('-01'));
+            }
           },
-          grid: { color: gridColor },
           ticks: {
-            color: textDim,
-            maxTicksLimit: 12,
-            callback: (value) => monthLabelByValue.get(Math.round(value)) || ''
-          },
-          title: {
-            display: true,
-            text: 'Month in season (Oct → May)',
-            color: textDim,
-            font: { size: 12, weight: '600' }
+            color: tickColor,
+            maxRotation: 0,
+            autoSkipPadding: 12,
+            callback(value) {
+              const label = calendar[value].label;
+              return this.max - this.min > 65 ? label.split(' ')[0] : label;
+            }
           }
         },
         y: {
-          grid: { color: gridColor },
-          ticks: {
-            color: textDim,
-            callback: (value) => formatInches(value)
-          },
-          title: {
-            display: true,
-            text: 'Cumulative snowfall (inches)',
-            color: textDim,
-            font: { size: 12, weight: '600' }
-          }
+          beginAtZero: true,
+          grid,
+          ticks: { color: tickColor, callback: value => `${formatInches(value)}″` }
         }
       },
       plugins: {
-        legend: {
-          labels: {
-            color: textMain,
-            boxWidth: 12,
-            boxHeight: 12,
-            usePointStyle: true,
-            pointStyle: 'line'
-          }
-        },
+        legend: { display: false },
         tooltip: {
+          filter: (item, index) => selected.size ? selected.has(item.dataset.year) : index === 0,
           callbacks: {
-            title: (items) => {
-              const day = items[0]?.parsed?.x;
-              return Number.isFinite(day) ? `Day ${Math.round(day) + 1}` : 'Day';
-            },
-            label: (ctx) => `${ctx.dataset.label}: ${formatInches(ctx.parsed.y)}"`
+            label: item => `${item.dataset.label}   ${formatInches(item.parsed.y)}″`
           }
         }
       }
     }
   });
-
-  if (toDateLabelEl) {
-    const label = formatDateLabel(today);
-    toDateLabelEl.textContent = label
-      ? `Past seasons: full season · ${seasonLabel(currentSeasonYear)}: through ${label}`
-      : '';
-  }
+  setRange('full');
 }
 
 async function fetchSeasonData(startYear) {
@@ -905,7 +896,10 @@ async function fetchSeasonData(startYear) {
 
 async function initRecords() {
   try {
-    const fetchPromises = SEASON_START_YEARS.map((year) => fetchSeasonData(year)
+    const today = new Date();
+    const years = [];
+    for (let year = FIRST_SEASON_YEAR; year <= getCurrentSeasonStartYear(today); year++) years.push(year);
+    const fetchPromises = years.map((year) => fetchSeasonData(year)
       .then((json) => computeSeasonStats(json, year))
       .catch((err) => {
         console.error('Failed to compute stats for season', year, err);
@@ -931,9 +925,7 @@ async function initRecords() {
 
     renderSummary(records);
     renderTable(records);
-    renderTotalsChart(records);
-    renderTotalsDate();
-    renderToDateChart(records);
+    renderSeasonCharts(records, today);
 
     if (footerUpdatedEl) {
       const latestDate = records.reduce((best, rec) => {
@@ -949,6 +941,7 @@ async function initRecords() {
   } catch (err) {
     console.error('Failed to initialize records page', err);
     if (loadingEl) {
+      loadingEl.hidden = false;
       loadingEl.textContent = 'Unable to load season records right now.';
     }
   }
