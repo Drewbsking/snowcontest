@@ -1570,11 +1570,6 @@ function populateSeasonDropdown() {
 
   updateSnowDayCounts(null);
 
-  const januaryTotalValueEl = document.getElementById('january-total-value');
-  const januaryTotalNoteEl = document.getElementById('january-total-note');
-  if (januaryTotalValueEl) resetAnimatedNumber(januaryTotalValueEl);
-  if (januaryTotalNoteEl) januaryTotalNoteEl.textContent = 'Awaiting January data...';
-
   const now = new Date();
   const month = now.getMonth() + 1; // 1..12
   const year = now.getFullYear();
@@ -1635,11 +1630,8 @@ async function loadSeason(startYear) {
       const sl = document.getElementById('season-label'); if (sl) sl.textContent = '';
       const sr = document.getElementById('seasonal-range-label'); if (sr) sr.textContent = '';
       resetAnimatedNumber(document.getElementById('seasonal-total-value'));
-      resetAnimatedNumber(document.getElementById('january-total-value'));
       resetAnimatedNumber(document.getElementById('largest-storm-value'));
       updateSnowDayCounts(null);
-      const januaryNoteEl = document.getElementById('january-total-note');
-      if (januaryNoteEl) januaryNoteEl.textContent = 'Unable to load';
       document.getElementById('largest-storm-note').textContent = 'Unable to load';
       console.error(json.error);
 
@@ -1712,11 +1704,6 @@ async function loadSeason(startYear) {
     let lastSnowDay = null;
     let sumMeasurableSnow = 0;
     let countMeasurableDays = 0;
-    let januaryTotal = 0;
-    let januaryDataDays = 0;
-    let januarySnowDays = 0;
-    let januaryMissingDays = 0;
-    let januaryYear = Number.isFinite(parsedStartYear) ? parsedStartYear + 1 : null;
     const missingDates = new Set();
 
     const finalizeStreak = () => {
@@ -1744,15 +1731,9 @@ async function loadSeason(startYear) {
     json.daily.forEach(row => {
       const day = parseISODate(row.date);
       const snowValue = row.snow ?? null;
-      const isJanuary = day && day.getMonth() === 0;
-
-      if (isJanuary && januaryYear == null && day) {
-        januaryYear = day.getFullYear();
-      }
 
       if (snowValue === null && row.date < todayISO) {
         missingDates.add(row.date);
-        if (isJanuary) januaryMissingDays += 1;
       }
 
       labels.push(row.date);
@@ -1761,11 +1742,6 @@ async function loadSeason(startYear) {
       seasonalCum.push(lastReportedDate && row.date <= lastReportedDate ? (row.seasonal_cum ?? null) : null);
 
       if (typeof snowValue === 'number' && !Number.isNaN(snowValue)) {
-        if (isJanuary) {
-          januaryTotal += snowValue;
-          januaryDataDays += 1;
-          if (snowValue >= measurableThreshold) januarySnowDays += 1;
-        }
         if (largestDailyValue === null || snowValue > largestDailyValue) {
           largestDailyValue = snowValue;
           largestDailyDate = row.date;
@@ -1793,28 +1769,6 @@ async function loadSeason(startYear) {
 
     // Render holiday badges with measured amounts
     renderHolidayBadges(startYear, json.daily);
-
-    const januaryValueEl = document.getElementById('january-total-value');
-    const januaryNoteEl = document.getElementById('january-total-note');
-    if (januaryValueEl && januaryNoteEl) {
-      const januaryLabel = januaryYear ? `Jan ${januaryYear}` : 'January';
-      if (januaryDataDays > 0) {
-        const snowDayLabel = januarySnowDays === 1 ? 'snow day' : 'snow days';
-        animateNumberText(januaryValueEl, januaryTotal, {
-          format: (val) => Number(val).toFixed(1),
-          fallback: '--'
-        });
-        if (januaryMissingDays > 0) {
-          const missingLabel = januaryMissingDays === 1 ? 'missing day' : 'missing days';
-          januaryNoteEl.textContent = `${januaryLabel} total · ${januarySnowDays} ${snowDayLabel} (≥0.1") · ${januaryMissingDays} ${missingLabel}`;
-        } else {
-          januaryNoteEl.textContent = `${januaryLabel} total · ${januarySnowDays} ${snowDayLabel} (≥0.1")`;
-        }
-      } else {
-        resetAnimatedNumber(januaryValueEl);
-        januaryNoteEl.textContent = `Awaiting ${januaryLabel} data`;
-      }
-    }
 
     const largestStormValueEl = document.getElementById('largest-storm-value');
     const largestStormNoteEl = document.getElementById('largest-storm-note');
@@ -2045,11 +1999,8 @@ async function loadSeason(startYear) {
     const sl = document.getElementById('season-label'); if (sl) sl.textContent = '';
     const sr = document.getElementById('seasonal-range-label'); if (sr) sr.textContent = '';
     resetAnimatedNumber(document.getElementById('seasonal-total-value'));
-    resetAnimatedNumber(document.getElementById('january-total-value'));
     resetAnimatedNumber(document.getElementById('largest-storm-value'));
     updateSnowDayCounts(null);
-    const januaryNoteEl = document.getElementById('january-total-note');
-    if (januaryNoteEl) januaryNoteEl.textContent = 'Unable to load';
     document.getElementById('largest-storm-note').textContent = 'Unable to load';
     updatePredictionDisplay(null);
     drawChart([], [], []);

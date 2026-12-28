@@ -193,7 +193,6 @@ test('only unreported days before today are marked missing on the dashboard', as
   ];
   const elements = {
     'loading-overlay': { style: {} }, 'largest-storm-note': {},
-    'january-total-value': {}, 'january-total-note': {},
     snowChart: { getContext: () => ({}) }
   };
   context.document.getElementById = id => elements[id];
@@ -211,16 +210,16 @@ test('only unreported days before today are marked missing on the dashboard', as
   assert.equal(warning(1), undefined);
   assert.equal(warning(2), undefined);
   assert.equal(warning(3), undefined);
-  assert.match(elements['january-total-note'].textContent, /1 missing day$/);
   const { filter } = chart.options.plugins.tooltip;
   assert.equal(filter({ raw: null }), false);
   assert.equal(filter({ raw: 0 }), true);
 
   context.nowIso = '2027-01-04T00:00:00';
   await context.loadSeason(2026);
+  assert.match(warning(0)[0], /missing data/);
+  assert.equal(warning(1), undefined);
   assert.match(warning(2)[0], /missing data/);
   assert.equal(warning(3), undefined);
-  assert.match(elements['january-total-note'].textContent, /2 missing days$/);
 });
 
 async function loadWinners(now, failedYear, failure) {
