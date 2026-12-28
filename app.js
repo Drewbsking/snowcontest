@@ -480,7 +480,7 @@ function determineLastDataDate(dailyRows) {
     if (!row) continue;
     const dateStr = row.date;
     const snowVal = row.snow;
-    if (dateStr && (snowVal !== null && snowVal !== 'M')) {
+    if (dateStr && Number.isFinite(snowVal)) {
       const parsed = parseISODate(dateStr);
       if (parsed) return parsed;
     }
@@ -1694,7 +1694,8 @@ async function loadSeason(startYear) {
     const dailySnow = [];
     const seasonalCum = [];
     const todayISO = formatISODate(now);
-    const lastReportedDate = formatISODate(determineLastDataDate(json.daily));
+    const lastDataDate = determineLastDataDate(json.daily);
+    const lastReportedDate = formatISODate(lastDataDate);
     const measurableThreshold = MEASURABLE_SNOW_THRESHOLD;
     let streakLength = 0;
     let streakStart = null;
@@ -2009,20 +2010,15 @@ async function loadSeason(startYear) {
       }
     }
 
-    // Calculate prediction for current/active seasons
+    // Start all three projections at the last actual report.
     let prediction = null;
-    const todayDate = new Date();
-    const seasonStartDate = parseISODate(seasonStart);
-    const seasonEndDate = parseISODate(seasonEnd);
-    const isActiveSeason = seasonStartDate && seasonEndDate && todayDate >= seasonStartDate && todayDate <= seasonEndDate;
-
-    if (isActiveSeason) {
+    if (lastDataDate && getStage(now, parseISODate(seasonStart), parseISODate(seasonEnd)) === 'active') {
       try {
-        const lastDataDate = determineLastDataDate(json.daily) || todayDate;
         prediction = await calculateSnowfallPrediction(json, lastDataDate);
       } catch (err) {
         console.error('Failed to calculate prediction:', err);
       }
+      if (signal.aborted) return;
     }
 
     // Update prediction display
@@ -2120,7 +2116,6 @@ function updatePredictionDisplay(prediction) {
 
   // Format the range
   const lowStr = formatInches(prediction.low);
-  const middleStr = formatInches(prediction.middle);
   const highStr = formatInches(prediction.high);
 
   // Animate to middle value
@@ -2129,182 +2124,97 @@ function updatePredictionDisplay(prediction) {
     fallback: '--'
   });
 
-  // Update note with range
-  predictionNote.textContent = `Range: ${lowStr}″–${highStr}″ (25th–75th percentile)`;
+  const seasons = prediction.seasonCount === 1 ? 'past season' : 'past seasons';
+  predictionNote.textContent = `${lowStr}″–${highStr}″ (25th–75th percentile) · ${prediction.seasonCount} ${seasons}`;
 }
 
-/**
- * Calculate snowfall prediction based on historical data (2012-2024)
- * Uses remaining average method with percentile ranges
- * @param {Object} currentSeasonData - Current season data with daily array
- * @param {Array} historicalSeasons - Array of historical season data objects
- * @param {Date} currentDate - Current date (or last data date)
- * @returns {Object} - { low, middle, high, projectionData, currentTotal }
- */
+// Match calendar dates across July–June seasons. ISO string bounds let Feb 29
+// fall between Feb 28 and March 1 even when one of the seasons has no leap day.
+function historicalSnowfallByDate(daily, year, dates) {
+  const historicalDate = date => {
+    const monthDay = date.slice(5);
+    return `${monthDay >= '07-01' ? year : year + 1}-${monthDay}`;
+  };
+  const cutoff = historicalDate(dates[0]);
+  const end = historicalDate(dates.at(-1));
+  const reports = daily.filter(row =>
+    Number.isFinite(row?.snow) && row.date > cutoff && row.date <= end
+  );
+  if (!reports.length) return null;
+
+  // ACIS rows are chronological. Keep a running total in tenths of an inch.
+  let index = 0;
+  let tenths = 0;
+  return dates.map(date => {
+    const through = historicalDate(date);
+    while (index < reports.length && reports[index].date <= through) {
+      tenths += Math.round(reports[index].snow * 10);
+      index++;
+    }
+    return tenths;
+  });
+}
+
 async function calculateSnowfallPrediction(currentSeasonData, currentDate) {
-  if (!currentSeasonData || !currentDate) {
-    return null;
+  const startISO = formatISODate(currentDate);
+  const end = parseISODate(currentSeasonData?.season_end || currentSeasonData?.seasonal_end || currentSeasonData?.end_date);
+  if (!startISO || !end || !Array.isArray(currentSeasonData.daily)) return null;
+
+  const observed = currentSeasonData.daily.filter(row => row?.date <= startISO && Number.isFinite(row.snow));
+  if (!observed.length) return null;
+  const currentTenths = observed.reduce((sum, row) => sum + Math.round(row.snow * 10), 0);
+
+  const dates = [];
+  for (const date = parseISODate(startISO); date <= end; date.setDate(date.getDate() + 1)) {
+    dates.push(formatISODate(date));
   }
+  if (dates.length < 2) return null;
 
-  const currentDateISO = formatISODate(currentDate);
-  if (!currentDateISO) {
-    return null;
-  }
+  const seasonYear = currentDate.getFullYear() - (currentDate.getMonth() < 6 ? 1 : 0);
+  const years = [];
+  for (let year = 2012; year < seasonYear; year++) years.push(year);
 
-  // Get current season's snowfall to date
-  const dailyData = currentSeasonData.daily || [];
-  let currentTotal = 0;
-  for (const row of dailyData) {
-    if (row.date > currentDateISO) break;
-    const snowVal = typeof row.snow === 'number' ? row.snow : 0;
-    currentTotal += snowVal;
-  }
-
-  // Fetch historical seasons (2012-2024)
-  const historicalYears = [];
-  const currentYear = new Date().getFullYear();
-  const currentMonth = new Date().getMonth() + 1;
-  const currentSeasonYear = currentMonth >= 7 ? currentYear : currentYear - 1;
-
-  for (let year = 2012; year <= 2024; year++) {
-    // Don't include current season in historical data
-    if (year !== currentSeasonYear) {
-      historicalYears.push(year);
+  const histories = await Promise.all(years.map(async year => {
+    try {
+      const cached = getCachedSeasonData(year);
+      const season = cached || await fetchSeasonTotals(year);
+      if (season?.error || !Array.isArray(season?.daily)) return null;
+      const totals = historicalSnowfallByDate(season.daily, year, dates);
+      if (totals && !cached) setCachedSeasonData(year, season);
+      return totals;
+    } catch (err) {
+      console.warn(`Skipping snowfall history for ${year}:`, err);
+      return null;
     }
-  }
+  }));
 
-  // Fetch all historical season data in parallel
-  const historicalDataPromises = historicalYears.map(async (year) => {
-    let data = getCachedSeasonData(year);
-    if (!data) {
-      try {
-        const res = await fetch('snowdata.php?v=2&startYear=' + encodeURIComponent(year));
-        if (res.ok) {
-          data = await res.json();
-          if (!data.error) {
-            setCachedSeasonData(year, data);
-          }
-        }
-      } catch (err) {
-        console.error(`Failed to fetch historical data for ${year}:`, err);
-      }
-    }
-    return data;
-  });
+  const seasons = histories.filter(Boolean);
+  if (!seasons.length) return null;
 
-  const historicalSeasons = (await Promise.all(historicalDataPromises)).filter(Boolean);
-
-  if (!historicalSeasons.length) {
-    return null;
-  }
-
-  // For each historical season, calculate remaining snowfall from current date to end
-  const remainingSnowfalls = [];
-
-  historicalSeasons.forEach(season => {
-    const daily = season.daily || [];
-    let remainingTotal = 0;
-
-    // Get month and day from current date
-    const currentMonth = currentDate.getMonth() + 1; // 1-12
-    const currentDay = currentDate.getDate();
-
-    daily.forEach(row => {
-      const rowDate = parseISODate(row.date);
-      if (!rowDate) return;
-
-      const rowMonth = rowDate.getMonth() + 1;
-      const rowDay = rowDate.getDate();
-
-      // Check if this date is after the current date in the season
-      // Handle year wrap (season goes Jul-Jun)
-      let isAfter = false;
-      if (currentMonth >= 7) { // Jul-Dec
-        if (rowMonth >= 7) {
-          isAfter = (rowMonth > currentMonth) || (rowMonth === currentMonth && rowDay > currentDay);
-        } else { // rowMonth is Jan-Jun (next year)
-          isAfter = true;
-        }
-      } else { // currentMonth is Jan-Jun
-        if (rowMonth >= 7) {
-          isAfter = false; // Already passed
-        } else {
-          isAfter = (rowMonth > currentMonth) || (rowMonth === currentMonth && rowDay > currentDay);
-        }
-      }
-
-      if (isAfter) {
-        const snowVal = typeof row.snow === 'number' ? row.snow : 0;
-        remainingTotal += snowVal;
-      }
-    });
-
-    remainingSnowfalls.push(remainingTotal);
-  });
-
-  if (!remainingSnowfalls.length) {
-    return null;
-  }
-
-  // Sort to calculate percentiles
-  remainingSnowfalls.sort((a, b) => a - b);
-
-  // Calculate percentiles
-  const getPercentile = (arr, percentile) => {
-    const index = (percentile / 100) * (arr.length - 1);
-    const lower = Math.floor(index);
-    const upper = Math.ceil(index);
-    const weight = index - lower;
-
-    if (lower === upper) {
-      return arr[lower];
-    }
-    return arr[lower] * (1 - weight) + arr[upper] * weight;
-  };
-
-  const p25 = getPercentile(remainingSnowfalls, 25);
-  const p50 = getPercentile(remainingSnowfalls, 50);
-  const p75 = getPercentile(remainingSnowfalls, 75);
-
-  // Create projection data arrays (from current date to end of season)
-  const seasonEndISO = currentSeasonData.season_end || currentSeasonData.seasonal_end;
-  const projectionData = {
-    low: [],
-    middle: [],
-    high: [],
-    dates: []
-  };
-
-  // Generate daily projection points
-  const seasonEnd = parseISODate(seasonEndISO);
-  if (seasonEnd) {
-    let projDate = new Date(currentDate);
-    while (projDate <= seasonEnd) {
-      const dateISO = formatISODate(projDate);
-
-      // Calculate days from current date
-      const daysFromNow = Math.round((projDate - currentDate) / (1000 * 60 * 60 * 24));
-
-      // Linear interpolation from current total to final projection
-      const totalDaysInProjection = Math.round((seasonEnd - currentDate) / (1000 * 60 * 60 * 24));
-      const ratio = totalDaysInProjection > 0 ? daysFromNow / totalDaysInProjection : 0;
-
-      projectionData.dates.push(dateISO);
-      projectionData.low.push(currentTotal + (p25 * ratio));
-      projectionData.middle.push(currentTotal + (p50 * ratio));
-      projectionData.high.push(currentTotal + (p75 * ratio));
-
-      // Move to next day
-      projDate.setDate(projDate.getDate() + 1);
-    }
+  // Rank each season's cumulative addition separately on each date. A season
+  // that ranks low in January can rank high by March.
+  const projectionData = { dates, low: [], middle: [], high: [] };
+  for (let index = 0; index < dates.length; index++) {
+    const sorted = seasons.map(totals => totals[index]).sort((a, b) => a - b);
+    const percentile = fraction => {
+      const rank = fraction * (sorted.length - 1);
+      const lower = Math.floor(rank);
+      const upper = Math.ceil(rank);
+      const addition = sorted[lower] + (sorted[upper] - sorted[lower]) * (rank - lower);
+      return (currentTenths + addition) / 10;
+    };
+    projectionData.low.push(percentile(0.25));
+    projectionData.middle.push(percentile(0.5));
+    projectionData.high.push(percentile(0.75));
   }
 
   return {
-    low: currentTotal + p25,
-    middle: currentTotal + p50,
-    high: currentTotal + p75,
-    currentTotal,
-    projectionStartDate: currentDateISO,
+    low: projectionData.low.at(-1),
+    middle: projectionData.middle.at(-1),
+    high: projectionData.high.at(-1),
+    currentTotal: currentTenths / 10,
+    projectionStartDate: startISO,
+    seasonCount: seasons.length,
     projectionData
   };
 }
@@ -2569,6 +2479,7 @@ function drawChart(labels, dailySnow, seasonalCum, predictionData = null, missin
       }
     });
 
+    // Straight segments between daily values prevent overshoot or crossing between percentiles.
     // High projection line (upper bound) - red/pink shaded area above
     datasets.push({
       type: 'line',
@@ -2580,7 +2491,7 @@ function drawChart(labels, dailySnow, seasonalCum, predictionData = null, missin
       borderWidth: 2,
       borderDash: [5, 5],
       pointRadius: 0,
-      tension: 0.3,
+      tension: 0,
       fill: '+1', // Fill to next dataset (middle)
       order: 1
     });
@@ -2596,7 +2507,7 @@ function drawChart(labels, dailySnow, seasonalCum, predictionData = null, missin
       borderWidth: 2.5,
       borderDash: [5, 5],
       pointRadius: 0,
-      tension: 0.3,
+      tension: 0,
       fill: false,
       order: 2
     });
@@ -2612,7 +2523,7 @@ function drawChart(labels, dailySnow, seasonalCum, predictionData = null, missin
       borderWidth: 2,
       borderDash: [5, 5],
       pointRadius: 0,
-      tension: 0.3,
+      tension: 0,
       fill: '-1', // Fill to previous dataset (middle)
       order: 3
     });

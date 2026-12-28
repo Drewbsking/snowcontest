@@ -100,6 +100,88 @@ function setClock(context, now) {
   }`, context);
 }
 
+test('projections rank cumulative snow by date and include the latest completed season', async () => {
+  const context = contextFor('dashboard');
+  setClock(context, '2026-12-28T12:00:00');
+  const requested = [];
+  context.fetch = async url => {
+    const year = Number(new URL(url, 'https://example.test/').searchParams.get('startYear'));
+    requested.push(year);
+    if (year < 2022) return { ok: false };
+    const daily = [
+      { date: `${year}-12-27`, snow: 10 }, // already covered by this season's observations
+      { date: `${year}-12-28`, snow: [0, 2, 4, 6][year - 2022] },
+      { date: `${year + 1}-01-02`, snow: [12, 6, 1, 0][year - 2022] },
+      { date: `${year + 1}-06-30`, snow: 0 }
+    ];
+    return { ok: true, json: async () => ({ daily }) };
+  };
+  const daily = [
+    { date: '2026-12-01', snow: 1.2 },
+    { date: '2026-12-27', snow: 5.5 },
+    { date: '2026-12-28', snow: null }
+  ];
+  const prediction = await context.calculateSnowfallPrediction(
+    { season_end: '2027-06-30', daily }, context.determineLastDataDate(daily)
+  );
+  assert.deepEqual(requested, Array.from({ length: 14 }, (_, i) => 2012 + i));
+  assert.equal(prediction.seasonCount, 4);
+  const { dates, low, middle, high } = prediction.projectionData;
+  const at = date => [low, middle, high].map(series => series[dates.indexOf(date)]);
+  assert.equal(dates.length, 186);
+  assert.deepEqual(at('2026-12-27'), [6.7, 6.7, 6.7]);
+  assert.deepEqual(at('2026-12-28'), [8.2, 9.7, 11.2]);
+  assert.deepEqual(at('2027-01-01'), at('2026-12-28'));
+  // The four cumulative additions now sort to 5, 6, 8, 12 inches.
+  assert.deepEqual(at('2027-01-02'), [12.45, 13.7, 15.7]);
+  assert.deepEqual(at('2027-06-30'), at('2027-01-02'));
+  assert.deepEqual([prediction.low, prediction.middle, prediction.high], at('2027-06-30'));
+});
+
+test('projections skip failed or unreported histories but include measured zero snowfall', async () => {
+  const context = contextFor('dashboard');
+  setClock(context, '2027-01-15T12:00:00');
+  const current = { season_end: '2027-06-30', daily: [{ date: '2027-01-14', snow: 7 }] };
+  const predict = () => context.calculateSnowfallPrediction(current, context.parseISODate('2027-01-14'));
+  context.fetch = async url => {
+    const year = Number(new URL(url, 'https://example.test/').searchParams.get('startYear'));
+    if (year === 2012) throw new Error('Network failure');
+    if (year === 2013) return { ok: false };
+    if (year === 2014) return { ok: true, json: async () => ({ error: 'ACIS unavailable' }) };
+    if (year === 2015) return { ok: true, json: async () => ({ daily: [] }) };
+    return { ok: true, json: async () => ({ daily: [
+      { date: `${year}-12-31`, snow: 5 },
+      { date: `${year + 1}-01-15`, snow: null }
+    ] }) };
+  };
+  assert.equal(await predict(), null);
+  context.setCachedSeasonData(2024, { daily: [{ date: '2025-01-15', snow: 0 }] });
+  context.setCachedSeasonData(2025, { daily: [{ date: '2026-01-15', snow: 4 }] });
+  context.setCachedSeasonData(2026, { daily: [{ date: '2027-01-15', snow: 50 }] });
+  const result = await predict();
+  assert.equal(result.seasonCount, 2);
+  assert.deepEqual([result.low, result.middle, result.high], [8, 9, 10]);
+});
+
+test('projections keep March dates aligned across leap years', async () => {
+  const context = contextFor('dashboard');
+  context.fetch = async () => ({ ok: false });
+  context.setCachedSeasonData(2023, { daily: [
+    { date: '2024-02-29', snow: 4 }, { date: '2024-03-01', snow: 2 }
+  ] });
+  context.setCachedSeasonData(2024, { daily: [{ date: '2025-03-01', snow: 2 }] });
+  async function firstDays(year, day) {
+    const date = `${year}-02-${day}`;
+    const result = await context.calculateSnowfallPrediction(
+      { season_end: `${year}-06-30`, daily: [{ date, snow: 1 }] }, context.parseISODate(date)
+    );
+    return Array.from(result.projectionData.middle.slice(0, 3));
+  }
+  assert.deepEqual(await firstDays(2027, 28), [1, 5, 5]);
+  assert.deepEqual(await firstDays(2028, 28), [1, 3, 5]);
+  assert.deepEqual(await firstDays(2028, 29), [1, 3, 3]);
+});
+
 test('only unreported days before today are marked missing on the dashboard', async () => {
   const context = contextFor('dashboard');
   setClock(context, '2027-01-03T23:59:59.999');
